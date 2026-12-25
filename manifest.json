@@ -1,0 +1,20 @@
+{
+  "name": "DHZ Ivanka pri Dunaji - Dochádzka",
+  "short_name": "DHZ Dochádzka",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "background_color": "#0d0d0d",
+  "theme_color": "#b71c1c",
+  "icons": [
+    {
+      "src": "logo.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
