@@ -27,7 +27,7 @@
       flex-direction: column;
     }
 
-    /* Splash screen (rozťahujúce sa logo + plynulý prechod) */
+    /* Splash screen (rozťahujúce sa logo + automatické zmiznutie cez CSS) */
     #splash-screen {
       position: fixed;
       inset: 0;
@@ -38,15 +38,15 @@
       justify-content: center;
       gap: 18px;
       background: radial-gradient(circle at center, #2b1008 0%, #0d0d0d 72%);
-      transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.6s ease;
       pointer-events: none;
+      animation: splashAutoHide 0.6s cubic-bezier(0.22, 1, 0.36, 1) 1.3s forwards;
     }
 
     #splash-logo {
       width: min(42vw, 230px);
       height: auto;
       filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.8));
-      animation: splashLogoIn 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      animation: splashLogoIn 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards, splashLogoZoomOut 0.6s cubic-bezier(0.22, 1, 0.36, 1) 1.3s forwards;
     }
 
     #splash-label {
@@ -61,11 +61,7 @@
     #splash-screen.splash-exit {
       opacity: 0;
       visibility: hidden;
-    }
-
-    #splash-screen.splash-exit #splash-logo {
-      transform: scale(1.28);
-      transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+      display: none;
     }
 
     @keyframes splashLogoIn {
@@ -74,15 +70,31 @@
       100% { opacity: 1; transform: scale(1); }
     }
 
+    @keyframes splashLogoZoomOut {
+      from { transform: scale(1); }
+      to { transform: scale(1.28); }
+    }
+
     @keyframes splashTextIn {
       0% { opacity: 0; transform: translateY(8px); }
       100% { opacity: 1; transform: translateY(0); }
     }
 
+    @keyframes splashAutoHide {
+      to {
+        opacity: 0;
+        visibility: hidden;
+        display: none;
+      }
+    }
+
     @media (prefers-reduced-motion: reduce) {
-      #splash-screen, #splash-logo, #splash-label {
+      #splash-screen {
+        display: none;
         animation: none;
-        transition: none;
+      }
+      #splash-logo, #splash-label {
+        animation: none;
       }
     }
 
@@ -787,4 +799,742 @@
       ],
       sk: [
         ['ľ','š','č','ť','ž','ý','á','í','é','ú'],
-        ['ä','
+        ['ä','ň','ô','ŕ','ď','ĺ','ó','šť','čž'],
+        ['ň','ľ','ť','ž','š','č','á']
+      ],
+      num: [
+        ['1','2','3','4','5','6','7','8','9','0'],
+        ['-','/','.',',',':','!','?','(',')'],
+        ['+','=','@','#','%','&','*']
+      ]
+    };
+
+    function setReaderBadge(active, label) {
+      readerStatus.className = active ? "reader-badge reader-active" : "reader-badge reader-ready";
+      readerStatus.innerText = label;
+    }
+
+    function markReaderActivity() {
+      setReaderBadge(true, "Čítačka: Načítané ✓");
+      clearTimeout(readerIdleTimer);
+      readerIdleTimer = setTimeout(() => {
+        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Čaká na čip");
+      }, 3000);
+    }
+
+    function renderKeyboard() {
+      oskContainer.innerHTML = '';
+      const rows = OSK_LAYOUTS[oskMode];
+
+      rows.forEach((row, idx) => {
+        const rowEl = document.createElement('div');
+        rowEl.className = 'osk-row';
+
+        if (idx === 2) {
+          const shiftBtn = document.createElement('button');
+          shiftBtn.type = 'button';
+          shiftBtn.className = 'osk-key wide' + (oskShift ? ' active-mode' : '');
+          shiftBtn.innerText = '⇧';
+          shiftBtn.onclick = () => { oskShift = !oskShift; renderKeyboard(); };
+          rowEl.appendChild(shiftBtn);
+        }
+
+        row.forEach(ch => {
+          const keyBtn = document.createElement('button');
+          keyBtn.type = 'button';
+          keyBtn.className = 'osk-key';
+          const label = (oskMode !== 'num' && oskShift) ? ch.toUpperCase() : ch;
+          keyBtn.innerText = label;
+          keyBtn.onclick = () => {
+            playBeep(750, 35);
+            customInput.value += label;
+            if (oskShift && customInput.value.length === 1) {
+              oskShift = false;
+              renderKeyboard();
+            }
+          };
+          rowEl.appendChild(keyBtn);
+        });
+
+        if (idx === 2) {
+          const backBtn = document.createElement('button');
+          backBtn.type = 'button';
+          backBtn.className = 'osk-key wide';
+          backBtn.innerText = '⌫';
+          backBtn.onclick = () => {
+            playBeep(550, 40);
+            customInput.value = customInput.value.slice(0, -1);
+          };
+          rowEl.appendChild(backBtn);
+        }
+
+        oskContainer.appendChild(rowEl);
+      });
+
+      const bottomRow = document.createElement('div');
+      bottomRow.className = 'osk-row';
+
+      const skBtn = document.createElement('button');
+      skBtn.type = 'button';
+      skBtn.className = 'osk-key wide' + (oskMode === 'sk' ? ' active-mode' : '');
+      skBtn.innerText = 'SK';
+      skBtn.onclick = () => { oskMode = oskMode === 'sk' ? 'abc' : 'sk'; renderKeyboard(); };
+
+      const numBtn = document.createElement('button');
+      numBtn.type = 'button';
+      numBtn.className = 'osk-key wide' + (oskMode === 'num' ? ' active-mode' : '');
+      numBtn.innerText = '?123';
+      numBtn.onclick = () => { oskMode = oskMode === 'num' ? 'abc' : 'num'; renderKeyboard(); };
+
+      const spaceBtn = document.createElement('button');
+      spaceBtn.type = 'button';
+      spaceBtn.className = 'osk-key space';
+      spaceBtn.innerText = 'Medzera';
+      spaceBtn.onclick = () => { playBeep(650, 30); customInput.value += ' '; };
+
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'osk-key clear';
+      clearBtn.innerText = 'Vymazať';
+      clearBtn.onclick = () => { playBeep(450, 50); customInput.value = ''; oskShift = true; renderKeyboard(); };
+
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = 'osk-key ok';
+      okBtn.innerText = 'Uložiť';
+      okBtn.onclick = submitCustomReason;
+
+      bottomRow.append(skBtn, numBtn, spaceBtn, clearBtn, okBtn);
+      oskContainer.appendChild(bottomRow);
+    }
+
+    const QUEUE_KEY = "dhz_offline_attendance_v1";
+
+    function getQueue() {
+      try {
+        const raw = localStorage.getItem(QUEUE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        memoryQueue = Array.isArray(parsed) ? parsed : [];
+        return memoryQueue;
+      } catch (e) {
+        return memoryQueue;
+      }
+    }
+
+    function saveQueue(q) {
+      memoryQueue = Array.isArray(q) ? q : [];
+      try {
+        localStorage.setItem(QUEUE_KEY, JSON.stringify(memoryQueue));
+      } catch (e) {
+        console.error("Chyba zápisu do localStorage:", e);
+      }
+      updateNetworkBadge();
+    }
+
+    function updateNetworkBadge() {
+      const count = getQueue().length;
+      if (navigator.onLine) {
+        netStatus.className = "net-badge net-online";
+        netStatus.innerText = count > 0 ? `Online (odosielam ${count}...)` : "Online ✓";
+      } else {
+        netStatus.className = "net-badge net-offline";
+        netStatus.innerText = `Offline režim (${count} uložených)`;
+      }
+    }
+
+    async function syncOfflineQueue() {
+      updateNetworkBadge();
+      if (!navigator.onLine) return;
+
+      const queue = [...getQueue()];
+      if (queue.length === 0) return;
+
+      if (!GOOGLE_SCRIPT_URL || !GOOGLE_SCRIPT_URL.startsWith("http")) return;
+
+      const remaining = [];
+      for (const item of queue) {
+        try {
+          await fetch(GOOGLE_SCRIPT_URL, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(item)
+          });
+        } catch (err) {
+          remaining.push(item);
+        }
+      }
+      saveQueue(remaining);
+    }
+
+    window.addEventListener('online', () => { syncOfflineQueue().catch(() => {}); });
+    window.addEventListener('offline', updateNetworkBadge);
+    setInterval(() => { syncOfflineQueue().catch(() => {}); }, 15000);
+
+    function keepFocus() {
+      if (stepScan.style.display !== 'none' && !isCustomTyping && !isSubmitting) {
+        try {
+          rfidInput.focus({ preventScroll: true });
+          setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Čaká na čip");
+        } catch (e) {}
+      }
+    }
+
+    function forceFocusReader() {
+      try {
+        rfidInput.focus({ preventScroll: true });
+        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Ťukni na obrazovku");
+      } catch (e) {}
+    }
+
+    function bootTerminal() {
+      renderKeyboard();
+      updateNetworkBadge();
+      syncOfflineQueue().catch(() => {});
+      keepFocus();
+      setTimeout(keepFocus, 250);
+      setTimeout(keepFocus, 1000);
+    }
+
+    function hideSplashScreen() {
+      const splash = document.getElementById('splash-screen');
+      if (!splash || splash.dataset.done === '1') return;
+      splash.dataset.done = '1';
+      splash.classList.add('splash-exit');
+      keepFocus();
+      setTimeout(() => {
+        try { splash.remove(); } catch (e) {}
+      }, 200);
+    }
+
+    window.addEventListener('DOMContentLoaded', bootTerminal);
+    window.addEventListener('load', () => {
+      bootTerminal();
+      setTimeout(hideSplashScreen, 1950);
+    });
+    setTimeout(hideSplashScreen, 2100);
+    window.addEventListener('focus', keepFocus);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) keepFocus();
+    });
+
+    document.addEventListener('click', (e) => {
+      if (
+        !document.fullscreenElement &&
+        e.target.tagName !== 'INPUT' &&
+        !e.target.closest('.osk') &&
+        !e.target.closest('#step-admin') &&
+        !e.target.closest('#step-time')
+      ) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+      keepFocus();
+    });
+
+    setInterval(keepFocus, 1500);
+
+    function playBeep(freq = 800, duration = 120) {
+      if (!soundEnabled) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => {
+          try { osc.stop(); ctx.close(); } catch (e) {}
+        }, duration);
+      } catch (e) {}
+    }
+
+    rfidInput.addEventListener('input', () => {
+      if (rfidInput.value.length > 0) markReaderActivity();
+    });
+
+    rfidInput.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const scannedUid = rfidInput.value.trim();
+        rfidInput.value = '';
+
+        if (scannedUid !== '') {
+          markReaderActivity();
+
+          if (isAdminUid(scannedUid)) {
+            playBeep(1050, 140);
+            activeMember = { uid: scannedUid, firstName: "Šimon", lastName: "", role: "admin" };
+            adminChipBadge.style.display = 'inline-block';
+            openAdminScreen();
+            return;
+          }
+
+          const member = membersList.find(m => m.uid === scannedUid);
+          if (!member) {
+            playBeep(300, 300);
+            scanTitle.style.color = "#f44336";
+            scanTitle.innerText = "❌ Neregistrovaný čip!";
+            scanDesc.innerText = `Kód (${scannedUid}) nie je v databáze.`;
+
+            clearTimeout(resetTimeout);
+            resetTimeout = setTimeout(() => {
+              scanTitle.style.color = "#ffffff";
+              scanTitle.innerText = "PRILOŽ ČIP";
+              scanDesc.innerText = "Terminál je pripravený na načítanie...";
+              keepFocus();
+            }, 2500);
+            return;
+          }
+
+          playBeep(900, 150);
+          activeMember = member;
+          activeMethod = 'Čip';
+          selectedCustomTime = '';
+          adminChipBadge.style.display = 'none';
+
+          if (alarmInstantMode) {
+            stepScan.style.display = 'none';
+            stepReason.style.display = 'flex';
+            selectReason('ZÁSAH');
+            return;
+          }
+
+          openActionScreen();
+        }
+      }
+    });
+
+    function openPinScreen() {
+      clearInterval(timerInterval);
+      clearTimeout(resetTimeout);
+      isSubmitting = false;
+      selectedCustomTime = '';
+      playBeep(700, 80);
+      enteredPin = '';
+      updatePinDisplay();
+      document.getElementById('pin-error').innerText = '';
+      stepScan.style.display = 'none';
+      stepAction.style.display = 'none';
+      stepTime.style.display = 'none';
+      stepReason.style.display = 'none';
+      stepAdmin.style.display = 'none';
+      stepPin.style.display = 'flex';
+    }
+
+    function pressPin(digit) {
+      if (enteredPin.length < 3) {
+        playBeep(850, 60);
+        enteredPin += digit;
+        updatePinDisplay();
+        document.getElementById('pin-error').innerText = '';
+      }
+    }
+
+    function clearPin() {
+      playBeep(500, 80);
+      enteredPin = '';
+      updatePinDisplay();
+      document.getElementById('pin-error').innerText = '';
+    }
+
+    function updatePinDisplay() {
+      document.getElementById('pin-display').innerText = enteredPin.padEnd(3, '-');
+    }
+
+    function submitPin() {
+      if (enteredPin.length !== 3) {
+        document.getElementById('pin-error').innerText = 'Zadaj všetky 3 číslice!';
+        playBeep(300, 200);
+        return;
+      }
+      const member = membersList.find(m => (m.code || m.uid.slice(-3)) === enteredPin);
+      if (!member) {
+        document.getElementById('pin-error').innerText = `Trojčíslie ${enteredPin} neexistuje!`;
+        playBeep(300, 250);
+        enteredPin = '';
+        updatePinDisplay();
+        return;
+      }
+
+      playBeep(900, 150);
+      activeMember = member;
+      activeMethod = 'Trojčíslie';
+      selectedCustomTime = '';
+      adminChipBadge.style.display = 'none';
+
+      if (alarmInstantMode) {
+        stepPin.style.display = 'none';
+        stepReason.style.display = 'flex';
+        selectReason('ZÁSAH');
+        return;
+      }
+
+      openActionScreen();
+    }
+
+    function openActionScreen() {
+      clearInterval(timerInterval);
+      clearTimeout(resetTimeout);
+      isCustomTyping = false;
+      isSubmitting = false;
+      stepScan.style.display = 'none';
+      stepPin.style.display = 'none';
+      stepTime.style.display = 'none';
+      stepReason.style.display = 'none';
+      stepAdmin.style.display = 'none';
+      stepAction.style.display = 'flex';
+      actionStatus.innerText = '';
+      updateTimeButtonLabel();
+
+      const fullName = activeMember ? `${activeMember.firstName} ${activeMember.lastName}`.trim() : "Člen";
+      actionUserDisplay.innerText = `${fullName} — zvol akciu:`;
+
+      if (!autoDispatchEnabled) {
+        actionTimerText.innerText = "Automatický odpočet je správcom vypnutý.";
+        return;
+      }
+
+      countdown = countdownSecondsSetting;
+      actionTimerText.innerText = `Automatické uloženie (Príchod – ZÁSAH) o ${countdown} s`;
+
+      timerInterval = setInterval(() => {
+        countdown--;
+        actionTimerText.innerText = `Automatické uloženie (Príchod – ZÁSAH) o ${countdown} s`;
+        if (countdown <= 0) {
+          stepAction.style.display = 'none';
+          stepReason.style.display = 'flex';
+          selectReason('ZÁSAH');
+        }
+      }, 1000);
+    }
+
+    function chooseArrival() {
+      if (isSubmitting) return;
+      playBeep(950, 100);
+      startReasonSelection();
+    }
+
+    function chooseDeparture() {
+      if (isSubmitting || !activeMember) return;
+      clearInterval(timerInterval);
+      isSubmitting = true;
+      playBeep(1200, 200);
+
+      const fullName = `${activeMember.firstName} ${activeMember.lastName}`.trim();
+      const payload = {
+        action: "departure",
+        method: activeMethod,
+        id: activeMember.uid,
+        firstName: activeMember.firstName,
+        lastName: activeMember.lastName,
+        reason: "",
+        customTime: selectedCustomTime || "",
+        timeNote: selectedCustomTime ? "Ručne upravený čas" : ""
+      };
+
+      try {
+        const queue = [...getQueue()];
+        queue.push(payload);
+        saveQueue(queue);
+      } catch (e) {}
+
+      syncOfflineQueue().catch(() => {});
+
+      actionTimerText.innerText = '';
+      const timeSuffix = selectedCustomTime ? ` (${selectedCustomTime})` : '';
+      actionStatus.innerText = navigator.onLine
+        ? `✅ Odchod zapísaný: ${fullName}${timeSuffix}`
+        : `💾 Odchod uložený offline: ${fullName}${timeSuffix}`;
+
+      clearTimeout(resetTimeout);
+      resetTimeout = setTimeout(() => { resetToScan(); }, 1600);
+    }
+
+    function startReasonSelection() {
+      clearInterval(timerInterval);
+      clearTimeout(resetTimeout);
+      isCustomTyping = false;
+      isSubmitting = false;
+
+      stepScan.style.display = 'none';
+      stepPin.style.display = 'none';
+      stepAction.style.display = 'none';
+      stepTime.style.display = 'none';
+      stepAdmin.style.display = 'none';
+      stepReason.style.display = 'flex';
+      buttonsGrid.style.display = 'grid';
+      customBox.style.display = 'none';
+      btnReasonBack.style.display = 'inline-block';
+      btnReasonBack.innerText = '← Späť na Príchod / Odchod';
+
+      const fullName = activeMember ? `${activeMember.firstName} ${activeMember.lastName}`.trim() : "Člen";
+      const timeSuffix = selectedCustomTime ? ` [${selectedCustomTime}]` : '';
+      userDisplay.innerText = `${fullName}${timeSuffix} — dôvod príchodu:`;
+
+      if (!autoDispatchEnabled) {
+        timerText.innerText = "Automatický odpočet je správcom vypnutý.";
+        return;
+      }
+
+      countdown = countdownSecondsSetting;
+      timerText.innerText = `Automatické uloženie (ZÁSAH) o ${countdown} s`;
+
+      timerInterval = setInterval(() => {
+        countdown--;
+        timerText.innerText = `Automatické uloženie (ZÁSAH) o ${countdown} s`;
+        if (countdown <= 0) selectReason('ZÁSAH');
+      }, 1000);
+    }
+
+    function showCustomInput() {
+      if (isSubmitting) return;
+      clearInterval(timerInterval);
+      isCustomTyping = true;
+      oskMode = 'abc';
+      oskShift = true;
+      renderKeyboard();
+
+      buttonsGrid.style.display = 'none';
+      customBox.style.display = 'flex';
+      customInput.value = '';
+      btnReasonBack.innerText = '← Späť na dôvody';
+      timerText.innerText = 'Napíš dôvod na klávesnici a stlač Uložiť';
+    }
+
+    function handleReasonBack() {
+      if (isCustomTyping) startReasonSelection();
+      else openActionScreen();
+    }
+
+    function submitCustomReason() {
+      const val = customInput.value.trim();
+      if (val === '') {
+        playBeep(300, 150);
+        timerText.innerText = 'Najprv napíš dôvod!';
+        return;
+      }
+      selectReason(`Iné: ${val}`);
+    }
+
+    function selectReason(reason) {
+      if (isSubmitting || !activeMember) return;
+      isSubmitting = true;
+
+      clearInterval(timerInterval);
+      clearTimeout(resetTimeout);
+      isCustomTyping = false;
+      playBeep(1200, 200);
+
+      const fullName = `${activeMember.firstName} ${activeMember.lastName}`.trim();
+      const payload = {
+        action: "arrival",
+        method: activeMethod,
+        id: activeMember.uid,
+        firstName: activeMember.firstName,
+        lastName: activeMember.lastName,
+        reason: reason,
+        customTime: selectedCustomTime || "",
+        timeNote: selectedCustomTime ? "Ručne upravený čas" : ""
+      };
+
+      try {
+        const queue = [...getQueue()];
+        queue.push(payload);
+        saveQueue(queue);
+      } catch (e) {}
+
+      syncOfflineQueue().catch(() => {});
+
+      const timeSuffix = selectedCustomTime ? ` o ${selectedCustomTime}` : '';
+      userDisplay.innerText = `✅ Príchod uložený: ${fullName} (${reason})${timeSuffix}`;
+      buttonsGrid.style.display = 'none';
+      customBox.style.display = 'none';
+      btnReasonBack.style.display = 'none';
+      timerText.innerText = navigator.onLine
+        ? 'Odosielam do Google Tabuliek...'
+        : 'Uložené offline (odošle sa po pripojení na Wi-Fi)...';
+
+      resetTimeout = setTimeout(() => { resetToScan(); }, 1600);
+    }
+
+    function openAdminScreen() {
+      if (!activeMember || !isAdminUid(activeMember.uid)) return;
+      clearInterval(timerInterval);
+      clearTimeout(resetTimeout);
+      stepScan.style.display = 'none';
+      stepPin.style.display = 'none';
+      stepAction.style.display = 'none';
+      stepTime.style.display = 'none';
+      stepReason.style.display = 'none';
+      stepAdmin.style.display = 'flex';
+      refreshAdminLog();
+    }
+
+    function refreshAdminLog(extraMsg = "") {
+      const q = getQueue();
+      document.getElementById('btn-toggle-auto').innerText = `Auto ZÁSAH: ${autoDispatchEnabled ? "ZAP" : "VYP"}`;
+      document.getElementById('btn-alarm-mode').innerText = `🚨 Režim Poplach: ${alarmInstantMode ? "ZAP" : "VYP"}`;
+      document.getElementById('btn-countdown-sec').innerText = `⏱ Odpočet: ${countdownSecondsSetting} s`;
+      document.getElementById('btn-sound-toggle').innerText = `🔊 Zvuk: ${soundEnabled ? "ZAP" : "VYP"}`;
+      alarmBadge.style.display = alarmInstantMode ? 'inline-block' : 'none';
+
+      const adminsText = ADMIN_UIDS.map(uid => `- Šimon | Čip: ${uid} [SPRÁVCA - nezapisuje dochádzku]`).join("\n");
+      const membersText = membersList.length
+        ? membersList.map(m => `- ${m.firstName} ${m.lastName} | Čip: ${m.uid} | Trojčíslie: ${m.code || m.uid.slice(-3)}`).join("\n")
+        : "- Zatiaľ žiadni členovia na dochádzku";
+
+      adminLog.innerText =
+        (extraMsg ? extraMsg + "\n\n" : "") +
+        `Správcovský čip:\n${adminsText}\n\n` +
+        `Čakajúce položky v offline fronte: ${q.length}\n` +
+        (q.length ? JSON.stringify(q, null, 2) + "\n\n" : "\n") +
+        `Členovia na dochádzku:\n${membersText}`;
+    }
+
+    async function adminSyncNow() {
+      await syncOfflineQueue();
+      refreshAdminLog("Synchronizácia dokončená.");
+    }
+
+    async function sendTestEntry() {
+      const payload = {
+        action: "arrival",
+        method: "Správca",
+        id: "TEST",
+        firstName: "TEST",
+        lastName: "Terminál",
+        reason: "TEST",
+        customTime: "",
+        timeNote: ""
+      };
+      const queue = [...getQueue()];
+      queue.push(payload);
+      saveQueue(queue);
+      await syncOfflineQueue();
+      refreshAdminLog("Testovací záznam (TEST) bol zaradený a odoslaný.");
+    }
+
+    function toggleAlarmMode() {
+      alarmInstantMode = !alarmInstantMode;
+      refreshAdminLog(`Režim Poplach je teraz ${alarmInstantMode ? "ZAPNUTÝ (okamžitý ZÁSAH)" : "VYPNUTÝ"}.`);
+    }
+
+    function toggleAutoDispatch() {
+      autoDispatchEnabled = !autoDispatchEnabled;
+      refreshAdminLog(`Automatický ZÁSAH je teraz ${autoDispatchEnabled ? "ZAPNUTÝ" : "VYPNUTÝ"}.`);
+    }
+
+    function cycleCountdownSeconds() {
+      if (countdownSecondsSetting === 10) countdownSecondsSetting = 15;
+      else if (countdownSecondsSetting === 15) countdownSecondsSetting = 5;
+      else countdownSecondsSetting = 10;
+      refreshAdminLog(`Odpočet nastavený na ${countdownSecondsSetting} s.`);
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      refreshAdminLog(`Zvuk je teraz ${soundEnabled ? "ZAPNUTÝ" : "VYPNUTÝ"}.`);
+    }
+
+    function toggleFullscreenSafe() {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+      else document.exitFullscreen().catch(() => {});
+    }
+
+    function exportMembersJson() {
+      const json = JSON.stringify(membersList, null, 2);
+      try {
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = "dhz_clenovia.json";
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (e) {}
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(json).catch(() => {});
+      }
+      refreshAdminLog("Zoznam členov bol exportovaný do JSON.");
+    }
+
+    function removeFirstQueueItem() {
+      const q = [...getQueue()];
+      if (!q.length) {
+        refreshAdminLog("Fronta je už prázdna.");
+        return;
+      }
+      const removed = q.shift();
+      saveQueue(q);
+      refreshAdminLog(`Odstránená 1. položka: ${JSON.stringify(removed)}`);
+    }
+
+    function clearOfflineQueueAdmin() {
+      saveQueue([]);
+      refreshAdminLog("Celá offline fronta bola vymazaná.");
+    }
+
+    async function addMemberRuntime(alsoPushToSheet) {
+      const uid = document.getElementById('new-uid').value.trim();
+      const firstName = document.getElementById('new-fname').value.trim();
+      const lastName = document.getElementById('new-lname').value.trim();
+      if (!uid || !firstName || !lastName) {
+        refreshAdminLog("Vyplň číslo čipu, meno aj priezvisko.");
+        return;
+      }
+      if (isAdminUid(uid)) {
+        refreshAdminLog("Tento čip je správcovský a nezapisuje dochádzku.");
+        return;
+      }
+      const member = { uid, code: uid.slice(-3), firstName, lastName };
+      const existing = membersList.find(m => m.uid === uid);
+      if (existing) {
+        existing.firstName = firstName;
+        existing.lastName = lastName;
+        existing.code = member.code;
+      } else {
+        membersList.push(member);
+      }
+      saveMembers();
+
+      document.getElementById('new-uid').value = '';
+      document.getElementById('new-fname').value = '';
+      document.getElementById('new-lname').value = '';
+
+      if (alsoPushToSheet) {
+        const ok = await pushMemberToSheet(member);
+        refreshAdminLog(
+          ok
+            ? `Člen ${firstName} ${lastName} (${uid}) uložený lokálne aj odoslaný do tabuľky.`
+            : `Člen ${firstName} ${lastName} (${uid}) uložený lokálne, odoslanie do tabuľky zlyhalo.`
+        );
+      } else {
+        refreshAdminLog(`Uložený člen: ${firstName} ${lastName} (${uid}).`);
+      }
+    }
+
+    function resetToScan() {
+      clearInterval(timerInterval);
+      clearTimeout(resetTimeout);
+      isCustomTyping = false;
+      isSubmitting = false;
+      activeMember = null;
+      selectedCustomTime = '';
+      adminChipBadge.style.display = 'none';
+
+      stepAdmin.style.display = 'none';
+      stepReason.style.display = 'none';
+      stepTime.style.display = 'none';
+      stepAction.style.display = 'none';
+      stepPin.style.display = 'none';
+      stepScan.style.display = 'flex';
+      rfidInput.value = '';
+      keepFocus();
+    }
+  </script>
+</body>
+</html>
