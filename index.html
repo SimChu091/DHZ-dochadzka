@@ -467,6 +467,7 @@
 
     .timer-bar { font-size: 1.25rem; text-align: center; color: #ff8a80; margin-top: 8px; font-weight: 600; }
     .status-banner { font-size: 1.8rem; text-align: center; color: #81c784; font-weight: bold; margin-top: 6px; min-height: 36px; }
+    .status-error { color: #ff8a80 !important; }
   </style>
 </head>
 <body>
@@ -632,6 +633,55 @@
         return window.crypto.randomUUID();
       }
       return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    function getTodayKey() {
+      const d = new Date();
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    }
+
+    function timeToMinutes(hhmmss) {
+      const parts = String(hhmmss || "").split(":");
+      if (parts.length < 2) return null;
+      const h = Number(parts[0]);
+      const m = Number(parts[1]);
+      if (Number.isNaN(h) || Number.isNaN(m)) return null;
+      return h * 60 + m;
+    }
+
+    function getEffectiveTimeStr() {
+      if (selectedCustomTime) {
+        return selectedCustomTime.length === 5 ? `${selectedCustomTime}:00` : selectedCustomTime;
+      }
+      return new Date().toLocaleTimeString("sk-SK", { hour12: false });
+    }
+
+    function lastArrivalKey(uid) {
+      return `dhz_last_arrival_${getTodayKey()}_${uid}`;
+    }
+
+    function validateAttendanceTime(action, uid) {
+      const effMin = timeToMinutes(getEffectiveTimeStr());
+      if (effMin === null) return { ok: true };
+
+      const nowMin = timeToMinutes(new Date().toLocaleTimeString("sk-SK", { hour12: false }));
+      if (selectedCustomTime && nowMin !== null && effMin > nowMin + 2) {
+        return { ok: false, msg: "Čas nemôže byť v budúcnosti!" };
+      }
+
+      if (action === "departure" && uid) {
+        const lastArrival = localStorage.getItem(lastArrivalKey(uid));
+        if (lastArrival) {
+          const arrMin = timeToMinutes(lastArrival);
+          if (arrMin !== null && effMin < arrMin) {
+            return {
+              ok: false,
+              msg: `Odchod (${selectedCustomTime || "teraz"}) nemôže byť skôr ako príchod (${lastArrival})!`
+            };
+          }
+        }
+      }
+      return { ok: true };
     }
 
     function loadSavedMembers() {
@@ -1238,6 +1288,7 @@
       stepReason.style.display = 'none';
       stepAdmin.style.display = 'none';
       stepAction.style.display = 'flex';
+      actionStatus.classList.remove('status-error');
       actionStatus.innerText = '';
       updateTimeButtonLabel();
 
@@ -1265,12 +1316,29 @@
 
     function chooseArrival() {
       if (isSubmitting) return;
+      const check = validateAttendanceTime("arrival", activeMember ? activeMember.uid : "");
+      if (!check.ok) {
+        clearInterval(timerInterval);
+        playBeep(300, 260);
+        actionStatus.classList.add('status-error');
+        actionStatus.innerText = `❌ ${check.msg}`;
+        return;
+      }
       playBeep(950, 100);
       startReasonSelection();
     }
 
     function chooseDeparture() {
       if (isSubmitting || !activeMember) return;
+      const check = validateAttendanceTime("departure", activeMember.uid);
+      if (!check.ok) {
+        clearInterval(timerInterval);
+        playBeep(300, 260);
+        actionStatus.classList.add('status-error');
+        actionStatus.innerText = `❌ ${check.msg}`;
+        return;
+      }
+
       clearInterval(timerInterval);
       isSubmitting = true;
       playBeep(1200, 200);
@@ -1297,6 +1365,7 @@
       syncOfflineQueue().catch(() => {});
 
       actionTimerText.innerText = '';
+      actionStatus.classList.remove('status-error');
       const timeSuffix = selectedCustomTime ? ` (${selectedCustomTime})` : '';
       actionStatus.innerText = navigator.onLine
         ? `✅ Odchod zapísaný: ${fullName}${timeSuffix}`
@@ -1374,12 +1443,25 @@
 
     function selectReason(reason) {
       if (isSubmitting || !activeMember) return;
+      const check = validateAttendanceTime("arrival", activeMember.uid);
+      if (!check.ok) {
+        clearInterval(timerInterval);
+        playBeep(300, 260);
+        timerText.innerText = `❌ ${check.msg}`;
+        return;
+      }
+
       isSubmitting = true;
 
       clearInterval(timerInterval);
       clearTimeout(resetTimeout);
       isCustomTyping = false;
       playBeep(1200, 200);
+
+      const effectiveTime = getEffectiveTimeStr();
+      try {
+        localStorage.setItem(lastArrivalKey(activeMember.uid), effectiveTime);
+      } catch (e) {}
 
       const fullName = `${activeMember.firstName} ${activeMember.lastName}`.trim();
       const payload = {
