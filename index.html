@@ -6,10 +6,10 @@
   <title>DHZ Ivanka pri Dunaji - Dochádzka</title>
 
   <!-- PWA / Web App Manifest pre iPad a Android -->
-  <meta name="theme-color" content="#b71c1c">
+  <meta name="theme-color" content="#0d0d0d">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="DHZ Dochádzka">
   <link rel="apple-touch-icon" href="logo.png">
   <link rel="manifest" href="manifest.json">
@@ -492,7 +492,7 @@
     <div class="bg-full-logo"></div>
 
     <!-- Neviditeľné pole pre čítačku -->
-    <input type="text" id="rfid-input" autofocus autocomplete="off">
+    <input type="text" id="rfid-input" autofocus autocomplete="off" readonly>
 
     <!-- 1. KROK: Čakanie na čip -->
     <div id="step-scan">
@@ -627,6 +627,13 @@
 
     const membersList = loadSavedMembers();
 
+    function createTxId() {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+      }
+      return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
     function loadSavedMembers() {
       const merged = [...DEFAULT_MEMBERS];
       try {
@@ -660,6 +667,7 @@
           mode: "no-cors",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({
+            txId: createTxId(),
             action: "add_member",
             uid: member.uid,
             code: member.code,
@@ -727,6 +735,7 @@
     let resetTimeout = null;
     let isCustomTyping = false;
     let isSubmitting = false;
+    let isSyncingQueue = false;
     let autoDispatchEnabled = true;
     let alarmInstantMode = false;
     let soundEnabled = true;
@@ -944,27 +953,40 @@
 
     async function syncOfflineQueue() {
       updateNetworkBadge();
-      if (!navigator.onLine) return;
-
-      const queue = [...getQueue()];
-      if (queue.length === 0) return;
-
+      if (isSyncingQueue || !navigator.onLine) return;
       if (!GOOGLE_SCRIPT_URL || !GOOGLE_SCRIPT_URL.startsWith("http")) return;
 
-      const remaining = [];
-      for (const item of queue) {
-        try {
+      isSyncingQueue = true;
+      try {
+        while (true) {
+          const current = [...getQueue()];
+          if (current.length === 0) break;
+
+          const item = current[0];
+          if (!item.txId) item.txId = createTxId();
+
           await fetch(GOOGLE_SCRIPT_URL, {
             method: "POST",
             mode: "no-cors",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(item)
           });
-        } catch (err) {
-          remaining.push(item);
+
+          const after = [...getQueue()];
+          const idx = after.findIndex(x => x.txId === item.txId);
+          if (idx >= 0) {
+            after.splice(idx, 1);
+            saveQueue(after);
+          } else {
+            break;
+          }
         }
+      } catch (err) {
+        // Položka zostane v fronte na ďalší pokus
+      } finally {
+        isSyncingQueue = false;
+        updateNetworkBadge();
       }
-      saveQueue(remaining);
     }
 
     window.addEventListener('online', () => { syncOfflineQueue().catch(() => {}); });
@@ -974,6 +996,7 @@
     function keepFocus() {
       if (stepScan.style.display !== 'none' && !isCustomTyping && !isSubmitting) {
         try {
+          rfidInput.readOnly = true;
           rfidInput.focus({ preventScroll: true });
           setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Čaká na čip");
         } catch (e) {}
@@ -982,6 +1005,7 @@
 
     function forceFocusReader() {
       try {
+        rfidInput.readOnly = true;
         rfidInput.focus({ preventScroll: true });
         setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Ťukni na obrazovku");
       } catch (e) {}
@@ -1226,6 +1250,7 @@
 
       const fullName = `${activeMember.firstName} ${activeMember.lastName}`.trim();
       const payload = {
+        txId: createTxId(),
         action: "departure",
         method: activeMethod,
         id: activeMember.uid,
@@ -1331,6 +1356,7 @@
 
       const fullName = `${activeMember.firstName} ${activeMember.lastName}`.trim();
       const payload = {
+        txId: createTxId(),
         action: "arrival",
         method: activeMethod,
         id: activeMember.uid,
@@ -1402,6 +1428,7 @@
 
     async function sendTestEntry() {
       const payload = {
+        txId: createTxId(),
         action: "arrival",
         method: "Správca",
         id: "TEST",
