@@ -491,8 +491,8 @@
   <main>
     <div class="bg-full-logo"></div>
 
-    <!-- Neviditeľné pole pre čítačku -->
-    <input type="text" id="rfid-input" autofocus autocomplete="off" readonly>
+    <!-- Neviditeľné pole pre čítačku (bez readonly, aby fungoval HID vstup) -->
+    <input type="text" id="rfid-input" autofocus autocomplete="off" inputmode="none">
 
     <!-- 1. KROK: Čakanie na čip -->
     <div id="step-scan">
@@ -996,7 +996,6 @@
     function keepFocus() {
       if (stepScan.style.display !== 'none' && !isCustomTyping && !isSubmitting) {
         try {
-          rfidInput.readOnly = true;
           rfidInput.focus({ preventScroll: true });
           setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Čaká na čip");
         } catch (e) {}
@@ -1005,7 +1004,6 @@
 
     function forceFocusReader() {
       try {
-        rfidInput.readOnly = true;
         rfidInput.focus({ preventScroll: true });
         setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Ťukni na obrazovku");
       } catch (e) {}
@@ -1076,6 +1074,51 @@
       } catch (e) {}
     }
 
+    function processScannedUid(scannedUid) {
+      if (!scannedUid) return;
+      markReaderActivity();
+
+      if (isAdminUid(scannedUid)) {
+        playBeep(1050, 140);
+        activeMember = { uid: scannedUid, firstName: "Šimon", lastName: "", role: "admin" };
+        adminChipBadge.style.display = 'inline-block';
+        openAdminScreen();
+        return;
+      }
+
+      const member = membersList.find(m => m.uid === scannedUid);
+      if (!member) {
+        playBeep(300, 300);
+        scanTitle.style.color = "#f44336";
+        scanTitle.innerText = "❌ Neregistrovaný čip!";
+        scanDesc.innerText = `Kód (${scannedUid}) nie je v databáze.`;
+
+        clearTimeout(resetTimeout);
+        resetTimeout = setTimeout(() => {
+          scanTitle.style.color = "#ffffff";
+          scanTitle.innerText = "PRILOŽ ČIP";
+          scanDesc.innerText = "Terminál je pripravený na načítanie...";
+          keepFocus();
+        }, 2500);
+        return;
+      }
+
+      playBeep(900, 150);
+      activeMember = member;
+      activeMethod = 'Čip';
+      selectedCustomTime = '';
+      adminChipBadge.style.display = 'none';
+
+      if (alarmInstantMode) {
+        stepScan.style.display = 'none';
+        stepReason.style.display = 'flex';
+        selectReason('ZÁSAH');
+        return;
+      }
+
+      openActionScreen();
+    }
+
     rfidInput.addEventListener('input', () => {
       if (rfidInput.value.length > 0) markReaderActivity();
     });
@@ -1085,50 +1128,34 @@
         e.preventDefault();
         const scannedUid = rfidInput.value.trim();
         rfidInput.value = '';
+        if (scannedUid !== '') processScannedUid(scannedUid);
+      }
+    });
 
-        if (scannedUid !== '') {
-          markReaderActivity();
+    // Záložný HID buffer pre čítačky, ak pole stratí fokus
+    let hidBuffer = '';
+    let hidTimer = null;
+    document.addEventListener('keydown', function(e) {
+      if (stepScan.style.display === 'none' || isCustomTyping || isSubmitting) return;
+      if (document.activeElement === rfidInput) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-          if (isAdminUid(scannedUid)) {
-            playBeep(1050, 140);
-            activeMember = { uid: scannedUid, firstName: "Šimon", lastName: "", role: "admin" };
-            adminChipBadge.style.display = 'inline-block';
-            openAdminScreen();
-            return;
-          }
-
-          const member = membersList.find(m => m.uid === scannedUid);
-          if (!member) {
-            playBeep(300, 300);
-            scanTitle.style.color = "#f44336";
-            scanTitle.innerText = "❌ Neregistrovaný čip!";
-            scanDesc.innerText = `Kód (${scannedUid}) nie je v databáze.`;
-
-            clearTimeout(resetTimeout);
-            resetTimeout = setTimeout(() => {
-              scanTitle.style.color = "#ffffff";
-              scanTitle.innerText = "PRILOŽ ČIP";
-              scanDesc.innerText = "Terminál je pripravený na načítanie...";
-              keepFocus();
-            }, 2500);
-            return;
-          }
-
-          playBeep(900, 150);
-          activeMember = member;
-          activeMethod = 'Čip';
-          selectedCustomTime = '';
-          adminChipBadge.style.display = 'none';
-
-          if (alarmInstantMode) {
-            stepScan.style.display = 'none';
-            stepReason.style.display = 'flex';
-            selectReason('ZÁSAH');
-            return;
-          }
-
-          openActionScreen();
+      if (e.key === 'Enter') {
+        const code = hidBuffer.trim();
+        hidBuffer = '';
+        clearTimeout(hidTimer);
+        if (code.length >= 4) {
+          e.preventDefault();
+          processScannedUid(code);
         }
+        return;
+      }
+
+      if (e.key.length === 1) {
+        hidBuffer += e.key;
+        markReaderActivity();
+        clearTimeout(hidTimer);
+        hidTimer = setTimeout(() => { hidBuffer = ''; }, 300);
       }
     });
 
