@@ -167,14 +167,35 @@
     }
 
     /* OBRAZOVKA 1: Čakanie na čip */
-    #step-scan { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 25px; }
+    #step-scan { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 22px; }
     #step-scan h1 { font-size: 3.4rem; font-weight: 800; letter-spacing: 1px; transition: color 0.3s; text-shadow: 0 2px 10px rgba(0,0,0,0.8); }
     #step-scan p { font-size: 1.5rem; color: #b0b0b0; }
 
+    .scan-actions { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+
+    .btn-activate {
+      padding: 18px 34px;
+      font-size: 1.45rem;
+      font-weight: 800;
+      color: #0d0d0d;
+      background: linear-gradient(135deg, #ffb300 0%, #ff8f00 100%);
+      border: 2px solid #ffe082;
+      border-radius: 14px;
+      cursor: pointer;
+      box-shadow: 0 6px 22px rgba(255, 152, 0, 0.35);
+      transition: transform 0.1s;
+    }
+    .btn-activate:active { transform: scale(0.96); }
+    .btn-activate.armed {
+      color: #e8f5e9;
+      background: linear-gradient(135deg, #2e7d32 0%, #1b5e20 100%);
+      border-color: #81c784;
+      box-shadow: 0 6px 20px rgba(76, 175, 80, 0.3);
+    }
+
     .btn-forgot {
-      margin-top: 20px;
-      padding: 18px 36px;
-      font-size: 1.5rem;
+      padding: 18px 34px;
+      font-size: 1.45rem;
       font-weight: bold;
       color: #ffffff;
       background: linear-gradient(135deg, #37474f 0%, #263238 100%);
@@ -481,7 +502,7 @@
   <header>
     <div class="status-group">
       <div class="status"><span style="color:#ff5722;">●</span> DHZ Ivanka pri Dunaji</div>
-      <div id="reader-status" class="reader-badge reader-ready" onclick="forceFocusReader()">Čítačka: Čaká na čip</div>
+      <div id="reader-status" class="reader-badge reader-ready" onclick="activateReaderSession()">Čítačka: Čaká na aktiváciu</div>
       <div id="net-status" class="net-badge net-online" onclick="syncOfflineQueue()">Online (0 čaká)</div>
       <div id="alarm-badge" class="alarm-badge" style="display:none;">🚨 Režim Poplach</div>
       <div id="admin-chip-badge" class="admin-badge" style="display:none;" onclick="openAdminScreen()">★ Správca</div>
@@ -498,8 +519,11 @@
     <!-- 1. KROK: Čakanie na čip -->
     <div id="step-scan">
       <h1 id="scan-title">PRILOŽ ČIP</h1>
-      <p id="scan-desc">Terminál je pripravený na načítanie...</p>
-      <button class="btn-forgot" onclick="openPinScreen()">🔢 Zabudol som čip (Zadať trojčíslie)</button>
+      <p id="scan-desc">Pre spoľahlivé načítanie čipu ťukni na tlačidlo Aktivovať čítačku.</p>
+      <div class="scan-actions">
+        <button id="btn-activate-reader" class="btn-activate" onclick="activateReaderSession()">⚡ Aktivovať čítačku čipov</button>
+        <button class="btn-forgot" onclick="openPinScreen()">🔢 Zabudol som čip (Zadať trojčíslie)</button>
+      </div>
     </div>
 
     <!-- 1B. KROK: Zadanie trojčíslia -->
@@ -635,9 +659,16 @@
       return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     }
 
+    function formatDateKey(dateObj) {
+      return `${dateObj.getFullYear()}-${pad2(dateObj.getMonth() + 1)}-${pad2(dateObj.getDate())}`;
+    }
+
     function getTodayKey() {
-      const d = new Date();
-      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+      return formatDateKey(new Date());
+    }
+
+    function getYesterdayKey() {
+      return formatDateKey(new Date(Date.now() - 86400000));
     }
 
     function timeToMinutes(hhmmss) {
@@ -656,32 +687,57 @@
       return new Date().toLocaleTimeString("sk-SK", { hour12: false });
     }
 
-    function lastArrivalKey(uid) {
-      return `dhz_last_arrival_${getTodayKey()}_${uid}`;
+    function arrivalStorageKey(dateKey, uid) {
+      return `dhz_last_arrival_${dateKey}_${uid}`;
+    }
+
+    function getRecentArrivalRecord(uid) {
+      const todayKey = getTodayKey();
+      const todayArr = localStorage.getItem(arrivalStorageKey(todayKey, uid));
+      if (todayArr) {
+        return { dateKey: todayKey, time: todayArr, isYesterday: false };
+      }
+      const yesterdayKey = getYesterdayKey();
+      const yesterdayArr = localStorage.getItem(arrivalStorageKey(yesterdayKey, uid));
+      if (yesterdayArr) {
+        return { dateKey: yesterdayKey, time: yesterdayArr, isYesterday: true };
+      }
+      return null;
+    }
+
+    function isOvernightDeparture(arrMin, effMin, isYesterdayRecord) {
+      if (arrMin === null || effMin === null) return false;
+      if (isYesterdayRecord) return true;
+      // Nočné okno: príchod večer (od 18:00), odchod ráno/dopoludnia (do 12:00)
+      return effMin < arrMin && arrMin >= 18 * 60 && effMin <= 12 * 60;
     }
 
     function validateAttendanceTime(action, uid) {
       const effMin = timeToMinutes(getEffectiveTimeStr());
-      if (effMin === null) return { ok: true };
+      if (effMin === null) return { ok: true, overnight: false };
 
       const nowMin = timeToMinutes(new Date().toLocaleTimeString("sk-SK", { hour12: false }));
       if (selectedCustomTime && nowMin !== null && effMin > nowMin + 2) {
-        return { ok: false, msg: "Čas nemôže byť v budúcnosti!" };
+        return { ok: false, overnight: false, msg: "Čas nemôže byť v budúcnosti!" };
       }
 
       if (action === "departure" && uid) {
-        const lastArrival = localStorage.getItem(lastArrivalKey(uid));
-        if (lastArrival) {
-          const arrMin = timeToMinutes(lastArrival);
+        const recent = getRecentArrivalRecord(uid);
+        if (recent) {
+          const arrMin = timeToMinutes(recent.time);
           if (arrMin !== null && effMin < arrMin) {
+            if (isOvernightDeparture(arrMin, effMin, recent.isYesterday)) {
+              return { ok: true, overnight: true };
+            }
             return {
               ok: false,
-              msg: `Odchod (${selectedCustomTime || "teraz"}) nemôže byť skôr ako príchod (${lastArrival})!`
+              overnight: false,
+              msg: `Odchod (${selectedCustomTime || "teraz"}) nemôže byť skôr ako príchod (${recent.time})!`
             };
           }
         }
       }
-      return { ok: true };
+      return { ok: true, overnight: false };
     }
 
     function loadSavedMembers() {
@@ -751,6 +807,7 @@
     const rfidInput = document.getElementById('rfid-input');
     const scanTitle = document.getElementById('scan-title');
     const scanDesc = document.getElementById('scan-desc');
+    const btnActivateReader = document.getElementById('btn-activate-reader');
     const stepScan = document.getElementById('step-scan');
     const stepPin = document.getElementById('step-pin');
     const stepAction = document.getElementById('step-action');
@@ -789,6 +846,7 @@
     let autoDispatchEnabled = true;
     let alarmInstantMode = false;
     let soundEnabled = true;
+    let readerArmed = false;
     let memoryQueue = [];
     let readerIdleTimer = null;
 
@@ -873,11 +931,33 @@
       readerStatus.innerText = label;
     }
 
+    function updateActivateButtonUI() {
+      if (!btnActivateReader) return;
+      if (readerArmed) {
+        btnActivateReader.classList.add('armed');
+        btnActivateReader.innerText = '✓ Čítačka aktívna (obnoviť fokus)';
+      } else {
+        btnActivateReader.classList.remove('armed');
+        btnActivateReader.innerText = '⚡ Aktivovať čítačku čipov';
+      }
+    }
+
+    function activateReaderSession() {
+      readerArmed = true;
+      updateActivateButtonUI();
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+      playBeep(950, 90);
+      forceFocusReader();
+      scanDesc.innerText = 'Čítačka je pripravená — prilož čip.';
+    }
+
     function markReaderActivity() {
       setReaderBadge(true, "Čítačka: Načítané ✓");
       clearTimeout(readerIdleTimer);
       readerIdleTimer = setTimeout(() => {
-        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Čaká na čip");
+        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Aktívna" : "Čítačka: Čaká na aktiváciu");
       }, 3000);
     }
 
@@ -1047,7 +1127,8 @@
       if (stepScan.style.display !== 'none' && !isCustomTyping && !isSubmitting) {
         try {
           rfidInput.focus({ preventScroll: true });
-          setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Čaká na čip");
+          const focused = document.activeElement === rfidInput;
+          setReaderBadge(false, focused && readerArmed ? "Čítačka: Aktívna" : "Čítačka: Čaká na aktiváciu");
         } catch (e) {}
       }
     }
@@ -1055,12 +1136,13 @@
     function forceFocusReader() {
       try {
         rfidInput.focus({ preventScroll: true });
-        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Pripravená" : "Čítačka: Ťukni na obrazovku");
+        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Aktívna" : "Čítačka: Ťukni na Aktivovať");
       } catch (e) {}
     }
 
     function bootTerminal() {
       renderKeyboard();
+      updateActivateButtonUI();
       updateNetworkBadge();
       syncOfflineQueue().catch(() => {});
       keepFocus();
@@ -1147,7 +1229,9 @@
         resetTimeout = setTimeout(() => {
           scanTitle.style.color = "#ffffff";
           scanTitle.innerText = "PRILOŽ ČIP";
-          scanDesc.innerText = "Terminál je pripravený na načítanie...";
+          scanDesc.innerText = readerArmed
+            ? "Čítačka je pripravená — prilož čip."
+            : "Pre spoľahlivé načítanie čipu ťukni na tlačidlo Aktivovať čítačku.";
           keepFocus();
         }, 2500);
         return;
@@ -1353,7 +1437,8 @@
         lastName: activeMember.lastName,
         reason: "",
         customTime: selectedCustomTime || "",
-        timeNote: selectedCustomTime ? "Ručne upravený čas" : ""
+        timeNote: selectedCustomTime ? "Ručne upravený čas" : "",
+        overnight: Boolean(check.overnight)
       };
 
       try {
@@ -1367,9 +1452,10 @@
       actionTimerText.innerText = '';
       actionStatus.classList.remove('status-error');
       const timeSuffix = selectedCustomTime ? ` (${selectedCustomTime})` : '';
+      const nightSuffix = check.overnight ? ' [nočný +1d]' : '';
       actionStatus.innerText = navigator.onLine
-        ? `✅ Odchod zapísaný: ${fullName}${timeSuffix}`
-        : `💾 Odchod uložený offline: ${fullName}${timeSuffix}`;
+        ? `✅ Odchod zapísaný: ${fullName}${timeSuffix}${nightSuffix}`
+        : `💾 Odchod uložený offline: ${fullName}${timeSuffix}${nightSuffix}`;
 
       clearTimeout(resetTimeout);
       resetTimeout = setTimeout(() => { resetToScan(); }, 1600);
@@ -1460,7 +1546,7 @@
 
       const effectiveTime = getEffectiveTimeStr();
       try {
-        localStorage.setItem(lastArrivalKey(activeMember.uid), effectiveTime);
+        localStorage.setItem(arrivalStorageKey(getTodayKey(), activeMember.uid), effectiveTime);
       } catch (e) {}
 
       const fullName = `${activeMember.firstName} ${activeMember.lastName}`.trim();
@@ -1669,6 +1755,7 @@
       stepPin.style.display = 'none';
       stepScan.style.display = 'flex';
       rfidInput.value = '';
+      updateActivateButtonUI();
       keepFocus();
     }
   </script>
