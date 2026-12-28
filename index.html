@@ -186,12 +186,6 @@
       transition: transform 0.1s;
     }
     .btn-activate:active { transform: scale(0.96); }
-    .btn-activate.armed {
-      color: #e8f5e9;
-      background: linear-gradient(135deg, #2e7d32 0%, #1b5e20 100%);
-      border-color: #81c784;
-      box-shadow: 0 6px 20px rgba(76, 175, 80, 0.3);
-    }
 
     .btn-forgot {
       padding: 18px 34px;
@@ -502,7 +496,7 @@
   <header>
     <div class="status-group">
       <div class="status"><span style="color:#ff5722;">●</span> DHZ Ivanka pri Dunaji</div>
-      <div id="reader-status" class="reader-badge reader-ready" onclick="activateReaderSession()">Čítačka: Čaká na aktiváciu</div>
+      <div id="reader-status" class="reader-badge reader-ready" onclick="forceFocusReader()">Čítačka: Pripravená</div>
       <div id="net-status" class="net-badge net-online" onclick="syncOfflineQueue()">Online (0 čaká)</div>
       <div id="alarm-badge" class="alarm-badge" style="display:none;">🚨 Režim Poplach</div>
       <div id="admin-chip-badge" class="admin-badge" style="display:none;" onclick="openAdminScreen()">★ Správca</div>
@@ -519,9 +513,9 @@
     <!-- 1. KROK: Čakanie na čip -->
     <div id="step-scan">
       <h1 id="scan-title">PRILOŽ ČIP</h1>
-      <p id="scan-desc">Pre spoľahlivé načítanie čipu ťukni na tlačidlo Aktivovať čítačku.</p>
+      <p id="scan-desc">Terminál je pripravený na načítanie...</p>
       <div class="scan-actions">
-        <button id="btn-activate-reader" class="btn-activate" onclick="activateReaderSession()">⚡ Aktivovať čítačku čipov</button>
+        <button id="btn-activate-reader" class="btn-activate" onclick="activateReaderOnce()">⚡ Aktivovať čítačku čipov</button>
         <button class="btn-forgot" onclick="openPinScreen()">🔢 Zabudol som čip (Zadať trojčíslie)</button>
       </div>
     </div>
@@ -644,6 +638,7 @@
     // Správcovské čipy (nezapisujú dochádzku, otvoria správu)
     const ADMIN_UIDS = ["0161559160"];
     const MEMBERS_KEY = "dhz_members_v1";
+    const READER_ACTIVATED_KEY = "dhz_reader_activated_v1";
 
     // Sem môžeš dopísať členov napevno (alebo použiť "Stiahnuť HTML s členmi")
     const DEFAULT_MEMBERS = [
@@ -846,9 +841,46 @@
     let autoDispatchEnabled = true;
     let alarmInstantMode = false;
     let soundEnabled = true;
-    let readerArmed = false;
+    let readerActivatedOnce = loadReaderActivatedFlag();
     let memoryQueue = [];
     let readerIdleTimer = null;
+
+    function loadReaderActivatedFlag() {
+      try {
+        return localStorage.getItem(READER_ACTIVATED_KEY) === "1" || sessionStorage.getItem(READER_ACTIVATED_KEY) === "1";
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function saveReaderActivatedFlag() {
+      readerActivatedOnce = true;
+      try {
+        localStorage.setItem(READER_ACTIVATED_KEY, "1");
+        sessionStorage.setItem(READER_ACTIVATED_KEY, "1");
+      } catch (e) {}
+    }
+
+    function applyReaderActivationUI() {
+      if (!btnActivateReader) return;
+      if (readerActivatedOnce) {
+        btnActivateReader.style.display = 'none';
+        scanDesc.innerText = 'Terminál je pripravený na načítanie...';
+      } else {
+        btnActivateReader.style.display = 'inline-block';
+        scanDesc.innerText = 'Pre prvé spustenie ťukni na Aktivovať čítačku čipov.';
+      }
+    }
+
+    function activateReaderOnce() {
+      saveReaderActivatedFlag();
+      applyReaderActivationUI();
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+      playBeep(950, 90);
+      forceFocusReader();
+    }
 
     function isAdminUid(uid) {
       return ADMIN_UIDS.includes(String(uid || '').trim());
@@ -931,33 +963,11 @@
       readerStatus.innerText = label;
     }
 
-    function updateActivateButtonUI() {
-      if (!btnActivateReader) return;
-      if (readerArmed) {
-        btnActivateReader.classList.add('armed');
-        btnActivateReader.innerText = '✓ Čítačka aktívna (obnoviť fokus)';
-      } else {
-        btnActivateReader.classList.remove('armed');
-        btnActivateReader.innerText = '⚡ Aktivovať čítačku čipov';
-      }
-    }
-
-    function activateReaderSession() {
-      readerArmed = true;
-      updateActivateButtonUI();
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      }
-      playBeep(950, 90);
-      forceFocusReader();
-      scanDesc.innerText = 'Čítačka je pripravená — prilož čip.';
-    }
-
     function markReaderActivity() {
       setReaderBadge(true, "Čítačka: Načítané ✓");
       clearTimeout(readerIdleTimer);
       readerIdleTimer = setTimeout(() => {
-        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Aktívna" : "Čítačka: Čaká na aktiváciu");
+        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Aktívna" : "Čítačka: Pripravená");
       }, 3000);
     }
 
@@ -1128,7 +1138,7 @@
         try {
           rfidInput.focus({ preventScroll: true });
           const focused = document.activeElement === rfidInput;
-          setReaderBadge(false, focused && readerArmed ? "Čítačka: Aktívna" : "Čítačka: Čaká na aktiváciu");
+          setReaderBadge(false, focused ? "Čítačka: Aktívna" : "Čítačka: Pripravená");
         } catch (e) {}
       }
     }
@@ -1136,13 +1146,13 @@
     function forceFocusReader() {
       try {
         rfidInput.focus({ preventScroll: true });
-        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Aktívna" : "Čítačka: Ťukni na Aktivovať");
+        setReaderBadge(false, document.activeElement === rfidInput ? "Čítačka: Aktívna" : "Čítačka: Pripravená");
       } catch (e) {}
     }
 
     function bootTerminal() {
       renderKeyboard();
-      updateActivateButtonUI();
+      applyReaderActivationUI();
       updateNetworkBadge();
       syncOfflineQueue().catch(() => {});
       keepFocus();
@@ -1229,9 +1239,7 @@
         resetTimeout = setTimeout(() => {
           scanTitle.style.color = "#ffffff";
           scanTitle.innerText = "PRILOŽ ČIP";
-          scanDesc.innerText = readerArmed
-            ? "Čítačka je pripravená — prilož čip."
-            : "Pre spoľahlivé načítanie čipu ťukni na tlačidlo Aktivovať čítačku.";
+          applyReaderActivationUI();
           keepFocus();
         }, 2500);
         return;
@@ -1755,7 +1763,7 @@
       stepPin.style.display = 'none';
       stepScan.style.display = 'flex';
       rfidInput.value = '';
-      updateActivateButtonUI();
+      applyReaderActivationUI();
       keepFocus();
     }
   </script>
