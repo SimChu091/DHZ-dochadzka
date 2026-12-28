@@ -634,11 +634,14 @@
     }, 1000);
 
     const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwWjwgk9uwSwW7vev7O8wYiBfFttUUl9UpvdwlxYPswZ_2cFJTMpYXJBrsNwMzPjx51/exec";
+    const APP_VERSION = "2026.12-pwa";
 
     // Správcovské čipy (nezapisujú dochádzku, otvoria správu)
     const ADMIN_UIDS = ["0161559160"];
     const MEMBERS_KEY = "dhz_members_v1";
     const READER_ACTIVATED_KEY = "dhz_reader_activated_v1";
+    const SYNC_META_KEY = "dhz_last_sync_v1";
+    const DEBOUNCE_MS = 5000;
 
     // Sem môžeš dopísať členov napevno (alebo použiť "Stiahnuť HTML s členmi")
     const DEFAULT_MEMBERS = [
@@ -703,7 +706,6 @@
     function isOvernightDeparture(arrMin, effMin, isYesterdayRecord) {
       if (arrMin === null || effMin === null) return false;
       if (isYesterdayRecord) return true;
-      // Nočné okno: príchod večer (od 18:00), odchod ráno/dopoludnia (do 12:00)
       return effMin < arrMin && arrMin >= 18 * 60 && effMin <= 12 * 60;
     }
 
@@ -842,6 +844,7 @@
     let alarmInstantMode = false;
     let soundEnabled = true;
     let readerActivatedOnce = loadReaderActivatedFlag();
+    let lastScanState = { uid: "", at: 0 };
     let memoryQueue = [];
     let readerIdleTimer = null;
 
@@ -1097,6 +1100,7 @@
       if (!GOOGLE_SCRIPT_URL || !GOOGLE_SCRIPT_URL.startsWith("http")) return;
 
       isSyncingQueue = true;
+      let syncedAny = false;
       try {
         while (true) {
           const current = [...getQueue()];
@@ -1117,9 +1121,15 @@
           if (idx >= 0) {
             after.splice(idx, 1);
             saveQueue(after);
+            syncedAny = true;
           } else {
             break;
           }
+        }
+        if (syncedAny) {
+          try {
+            localStorage.setItem(SYNC_META_KEY, new Date().toLocaleString("sk-SK"));
+          } catch (e) {}
         }
       } catch (err) {
         // Položka zostane v fronte na ďalší pokus
@@ -1218,6 +1228,11 @@
 
     function processScannedUid(scannedUid) {
       if (!scannedUid) return;
+      const nowMs = Date.now();
+      if (lastScanState.uid === scannedUid && (nowMs - lastScanState.at) < DEBOUNCE_MS) {
+        return;
+      }
+      lastScanState = { uid: scannedUid, at: nowMs };
       markReaderActivity();
 
       if (isAdminUid(scannedUid)) {
@@ -1605,6 +1620,10 @@
 
     function refreshAdminLog(extraMsg = "") {
       const q = getQueue();
+      const lastSync = (() => {
+        try { return localStorage.getItem(SYNC_META_KEY) || "zatiaľ nie"; } catch (e) { return "zatiaľ nie"; }
+      })();
+
       document.getElementById('btn-toggle-auto').innerText = `Auto ZÁSAH: ${autoDispatchEnabled ? "ZAP" : "VYP"}`;
       document.getElementById('btn-alarm-mode').innerText = `🚨 Režim Poplach: ${alarmInstantMode ? "ZAP" : "VYP"}`;
       document.getElementById('btn-countdown-sec').innerText = `⏱ Odpočet: ${countdownSecondsSetting} s`;
@@ -1618,6 +1637,7 @@
 
       adminLog.innerText =
         (extraMsg ? extraMsg + "\n\n" : "") +
+        `Verzia: ${APP_VERSION} | Posledná synchr.: ${lastSync}\n\n` +
         `Správcovský čip:\n${adminsText}\n\n` +
         `Čakajúce položky v offline fronte: ${q.length}\n` +
         (q.length ? JSON.stringify(q, null, 2) + "\n\n" : "\n") +
