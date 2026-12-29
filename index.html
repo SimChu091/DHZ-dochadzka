@@ -461,7 +461,7 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.92rem;
       color: #d1d5db;
-      max-height: 220px;
+      max-height: 240px;
       overflow-y: auto;
       white-space: pre-wrap;
     }
@@ -605,6 +605,8 @@
       <div class="admin-grid">
         <button class="admin-btn ok" onclick="adminSyncNow()">↻ Synchr. fronty teraz</button>
         <button class="admin-btn ok" onclick="sendTestEntry()">✉ Poslať test do tabuľky</button>
+        <button class="admin-btn" onclick="pairWebBluetoothReader()">📶 Spárovať BT (Web BLE)</button>
+        <button class="admin-btn warn" onclick="forgetBtDevice()">✖ Zabudnúť BT čítačku</button>
         <button class="admin-btn warn" id="btn-alarm-mode" onclick="toggleAlarmMode()">🚨 Režim Poplach: VYP</button>
         <button class="admin-btn" id="btn-toggle-auto" onclick="toggleAutoDispatch()">Auto ZÁSAH: ZAP</button>
         <button class="admin-btn" id="btn-countdown-sec" onclick="cycleCountdownSeconds()">⏱ Odpočet: 10 s</button>
@@ -634,13 +636,14 @@
     }, 1000);
 
     const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwWjwgk9uwSwW7vev7O8wYiBfFttUUl9UpvdwlxYPswZ_2cFJTMpYXJBrsNwMzPjx51/exec";
-    const APP_VERSION = "2026.12-pwa";
+    const APP_VERSION = "2026.12-pwa-bt";
 
     // Správcovské čipy (nezapisujú dochádzku, otvoria správu)
     const ADMIN_UIDS = ["0161559160"];
     const MEMBERS_KEY = "dhz_members_v1";
     const READER_ACTIVATED_KEY = "dhz_reader_activated_v1";
     const SYNC_META_KEY = "dhz_last_sync_v1";
+    const BT_DEVICE_KEY = "dhz_bt_reader_v1";
     const DEBOUNCE_MS = 5000;
 
     // Sem môžeš dopísať členov napevno (alebo použiť "Stiahnuť HTML s členmi")
@@ -649,6 +652,51 @@
     ];
 
     const membersList = loadSavedMembers();
+
+    function loadSavedBtDevice() {
+      try {
+        const raw = localStorage.getItem(BT_DEVICE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function saveBtDevice(info) {
+      try {
+        localStorage.setItem(BT_DEVICE_KEY, JSON.stringify({
+          name: String(info.name || "BT čítačka"),
+          id: String(info.id || ""),
+          mode: String(info.mode || "HID"),
+          pairedAt: new Date().toLocaleString("sk-SK")
+        }));
+      } catch (e) {}
+    }
+
+    function rememberHidReaderIfNeeded() {
+      if (!loadSavedBtDevice()) {
+        saveBtDevice({ name: "Bluetooth HID čítačka", id: "SYSTEM-HID", mode: "HID" });
+      }
+    }
+
+    function forgetBtDevice() {
+      try { localStorage.removeItem(BT_DEVICE_KEY); } catch (e) {}
+      refreshAdminLog("Uložený záznam o Bluetooth čítačke bol vymazaný.");
+    }
+
+    async function pairWebBluetoothReader() {
+      if (!navigator.bluetooth || !navigator.bluetooth.requestDevice) {
+        refreshAdminLog("Web Bluetooth nie je v tomto prehliadači podporovaný (na iPade použi systémové Bluetooth HID).");
+        return;
+      }
+      try {
+        const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true });
+        saveBtDevice({ name: device.name || "BLE čítačka", id: device.id || "", mode: "BLE" });
+        refreshAdminLog(`Uložená Bluetooth čítačka: ${device.name || device.id}`);
+      } catch (err) {
+        refreshAdminLog(`Párovanie zrušené alebo zlyhalo: ${String(err)}`);
+      }
+    }
 
     function createTxId() {
       if (window.crypto && typeof window.crypto.randomUUID === "function") {
@@ -1233,6 +1281,7 @@
         return;
       }
       lastScanState = { uid: scannedUid, at: nowMs };
+      rememberHidReaderIfNeeded();
       markReaderActivity();
 
       if (isAdminUid(scannedUid)) {
@@ -1620,6 +1669,7 @@
 
     function refreshAdminLog(extraMsg = "") {
       const q = getQueue();
+      const bt = loadSavedBtDevice();
       const lastSync = (() => {
         try { return localStorage.getItem(SYNC_META_KEY) || "zatiaľ nie"; } catch (e) { return "zatiaľ nie"; }
       })();
@@ -1630,6 +1680,10 @@
       document.getElementById('btn-sound-toggle').innerText = `🔊 Zvuk: ${soundEnabled ? "ZAP" : "VYP"}`;
       alarmBadge.style.display = alarmInstantMode ? 'inline-block' : 'none';
 
+      const btText = bt
+        ? `${bt.name} (${bt.mode}) | ID: ${bt.id || "-"} | Uložené: ${bt.pairedAt || "-"}`
+        : "Žiadna uložená čítačka (zapíše sa pri prvom čipnutí)";
+
       const adminsText = ADMIN_UIDS.map(uid => `- Šimon | Čip: ${uid} [SPRÁVCA - nezapisuje dochádzku]`).join("\n");
       const membersText = membersList.length
         ? membersList.map(m => `- ${m.firstName} ${m.lastName} | Čip: ${m.uid} | Trojčíslie: ${m.code || m.uid.slice(-3)}`).join("\n")
@@ -1637,7 +1691,8 @@
 
       adminLog.innerText =
         (extraMsg ? extraMsg + "\n\n" : "") +
-        `Verzia: ${APP_VERSION} | Posledná synchr.: ${lastSync}\n\n` +
+        `Diagnostika: Verzia ${APP_VERSION} | Online: ${navigator.onLine ? "ÁNO" : "NIE"} | Posledná synchr.: ${lastSync}\n` +
+        `Bluetooth čítačka: ${btText}\n\n` +
         `Správcovský čip:\n${adminsText}\n\n` +
         `Čakajúce položky v offline fronte: ${q.length}\n` +
         (q.length ? JSON.stringify(q, null, 2) + "\n\n" : "\n") +
