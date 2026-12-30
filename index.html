@@ -643,7 +643,7 @@
     <!-- SPRÁVCOVSKÝ PANEL (čip správcu nezapisuje dochádzku) -->
     <div id="step-admin">
       <div class="admin-header">
-        <h2>★ Správcovský panel — Šimon</h2>
+        <h2>★ Správcovský panel</h2>
         <button class="btn-back" onclick="resetToScan()">Zavrieť a vrátiť na čip</button>
       </div>
 
@@ -1309,7 +1309,7 @@
 
     setInterval(keepFocus, 1500);
 
-    function playTone(freq = 880, durationMs = 450, type = 'sine', volume = 0.14) {
+    function playTone(freq = 950, durationMs = 140, type = 'sine', volume = 0.14) {
       if (!soundEnabled) return;
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -1320,7 +1320,9 @@
         }
 
         const now = audioCtx.currentTime;
-        const durSec = Math.max(0.12, durationMs / 1000);
+        const durSec = Math.max(0.06, durationMs / 1000);
+        const attackEnd = Math.min(now + 0.015, now + durSec * 0.25);
+        const releaseStart = Math.max(attackEnd, now + durSec - 0.04);
 
         const osc = audioCtx.createOscillator();
         const filter = audioCtx.createBiquadFilter();
@@ -1333,8 +1335,8 @@
         filter.frequency.setValueAtTime(2200, now);
 
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(volume, now + 0.02);
-        gain.gain.setValueAtTime(volume, Math.max(now + 0.03, now + durSec - 0.08));
+        gain.gain.linearRampToValueAtTime(volume, attackEnd);
+        gain.gain.setValueAtTime(volume, releaseStart);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
 
         osc.connect(filter);
@@ -1346,25 +1348,25 @@
       } catch (e) {}
     }
 
-    function playBeep(kindOrFreq = 'ok', durationMs = 450) {
+    function playBeep(kindOrFreq = 'ok', durationMs = 140) {
       if (typeof kindOrFreq === 'number') {
         playTone(kindOrFreq, durationMs, 'sine', 0.13);
         return;
       }
       switch (kindOrFreq) {
         case 'admin':
-          playTone(784, 240, 'sine', 0.14);
-          setTimeout(() => playTone(1046, 360, 'sine', 0.14), 280);
+          playTone(784, 130, 'sine', 0.14);
+          setTimeout(() => playTone(1046, 170, 'sine', 0.14), 160);
           break;
         case 'error':
-          playTone(330, 520, 'triangle', 0.14);
+          playTone(300, 750, 'triangle', 0.16);
           break;
         case 'tap':
-          playTone(880, 120, 'sine', 0.08);
+          playTone(880, 70, 'sine', 0.08);
           break;
         case 'ok':
         default:
-          playTone(920, 460, 'sine', 0.14);
+          playTone(950, 140, 'sine', 0.14);
           break;
       }
     }
@@ -1441,7 +1443,7 @@
 
       if (isAdminUid(scannedUid)) {
         playBeep('admin');
-        activeMember = { uid: scannedUid, firstName: "Šimon", lastName: "", role: "admin" };
+        activeMember = { uid: scannedUid, firstName: "Správca", lastName: "", role: "admin" };
         adminChipBadge.style.display = 'inline-block';
         openAdminScreen();
         return;
@@ -1858,7 +1860,7 @@
         ? `${bt.name} (${bt.mode}) | ID: ${bt.id || "-"} | Uložené: ${bt.pairedAt || "-"}`
         : "Žiadna uložená čítačka (zapíše sa pri prvom čipnutí)";
 
-      const adminsText = ADMIN_UIDS.map(uid => `- Šimon | Čip: ${uid} [SPRÁVCA - nezapisuje dochádzku]`).join("\n");
+      const adminsText = ADMIN_UIDS.map(uid => `- Správca | Čip: ${uid} [SPRÁVCA - nezapisuje dochádzku]`).join("\n");
       const membersText = membersList.length
         ? membersList.map(m => `- ${m.firstName} ${m.lastName} | Čip: ${m.uid} | Trojčíslie: ${m.code || m.uid.slice(-3)}`).join("\n")
         : "- Zatiaľ žiadni členovia na dochádzku";
