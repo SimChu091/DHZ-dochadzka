@@ -159,7 +159,7 @@
       transform: translate(-50%, -50%);
     }
 
-    #step-scan, #step-pin, #step-action, #step-time, #step-reason, #step-admin {
+    #step-scan, #step-pin, #step-collision, #step-action, #step-time, #step-reason, #step-admin {
       position: relative;
       z-index: 1;
       width: 100%;
@@ -206,7 +206,7 @@
 
     /* OBRAZOVKA 1B: Zadanie trojčíslia */
     #step-pin { display: none; flex-direction: column; align-items: center; gap: 15px; max-width: 820px; margin: 0 auto; }
-    .pin-title { font-size: 1.8rem; font-weight: bold; color: #90caf9; }
+    .pin-title { font-size: 1.8rem; font-weight: bold; color: #90caf9; text-align: center; }
     .pin-display {
       font-size: 2.8rem;
       font-weight: 800;
@@ -252,6 +252,43 @@
       cursor: pointer;
       align-self: center;
     }
+
+    /* OBRAZOVKA 1B-COL: Výber člena pri kolízii čipu / trojčíslia */
+    #step-collision {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+      max-width: 760px;
+      margin: 0 auto;
+      background: rgba(20, 20, 20, 0.96);
+      border: 2px solid #ff9800;
+      border-radius: 18px;
+      padding: 24px;
+    }
+    .collision-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: 100%;
+    }
+    .btn-collision-member {
+      width: 100%;
+      padding: 18px 20px;
+      font-size: 1.65rem;
+      font-weight: 700;
+      border-radius: 14px;
+      border: 2px solid #42a5f5;
+      background: linear-gradient(135deg, #1e3a5f 0%, #16263d 100%);
+      color: #ffffff;
+      cursor: pointer;
+      text-align: left;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .btn-collision-member:active { transform: scale(0.98); }
+    .collision-meta { font-size: 1.05rem; color: #90caf9; font-weight: 600; }
 
     /* OBRAZOVKA 1C: Ručný výber Príchod / Odchod */
     #step-action { display: none; height: 100%; flex-direction: column; justify-content: center; align-items: center; gap: 18px; max-width: 820px; margin: 0 auto; }
@@ -542,6 +579,14 @@
       <button class="btn-back" onclick="resetToScan()">← Späť na priloženie čipu</button>
     </div>
 
+    <!-- 1B-COL. KROK: Kolízia — viacero členov má rovnaký čip alebo trojčíslie -->
+    <div id="step-collision">
+      <div class="pin-title" id="collision-title">Viacero členov má tento čip — vyber seba:</div>
+      <div class="collision-list" id="collision-list"></div>
+      <div class="timer-bar" id="collision-timer-text">Výber sa zruší o 15 s</div>
+      <button class="btn-back" onclick="resetToScan()">← Zrušiť / Späť na čip</button>
+    </div>
+
     <!-- 1C. KROK: Ručný výber Príchod / Odchod -->
     <div id="step-action">
       <div class="user-info" id="action-user-display">Načítavam...</div>
@@ -636,7 +681,7 @@
     }, 1000);
 
     const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwWjwgk9uwSwW7vev7O8wYiBfFttUUl9UpvdwlxYPswZ_2cFJTMpYXJBrsNwMzPjx51/exec";
-    const APP_VERSION = "2026.12-pwa-bt";
+    const APP_VERSION = "2026.12-pwa-bt-col";
 
     // Správcovské čipy (nezapisujú dochádzku, otvoria správu)
     const ADMIN_UIDS = ["0161559160"];
@@ -645,6 +690,7 @@
     const SYNC_META_KEY = "dhz_last_sync_v1";
     const BT_DEVICE_KEY = "dhz_bt_reader_v1";
     const DEBOUNCE_MS = 5000;
+    const COLLISION_TIMEOUT_SEC = 15;
 
     // Sem môžeš dopísať členov napevno (alebo použiť "Stiahnuť HTML s členmi")
     const DEFAULT_MEMBERS = [
@@ -793,7 +839,7 @@
         if (Array.isArray(parsed)) {
           parsed.forEach(m => {
             if (!m || !m.uid) return;
-            const idx = merged.findIndex(x => x.uid === m.uid);
+            const idx = merged.findIndex(x => x.uid === m.uid && `${x.firstName} ${x.lastName}` === `${m.firstName} ${m.lastName}`);
             if (idx >= 0) merged[idx] = m;
             else merged.push(m);
           });
@@ -855,6 +901,10 @@
     const btnActivateReader = document.getElementById('btn-activate-reader');
     const stepScan = document.getElementById('step-scan');
     const stepPin = document.getElementById('step-pin');
+    const stepCollision = document.getElementById('step-collision');
+    const collisionTitle = document.getElementById('collision-title');
+    const collisionListEl = document.getElementById('collision-list');
+    const collisionTimerText = document.getElementById('collision-timer-text');
     const stepAction = document.getElementById('step-action');
     const stepTime = document.getElementById('step-time');
     const stepReason = document.getElementById('step-reason');
@@ -879,6 +929,7 @@
 
     let activeMember = null;
     let activeMethod = 'Čip';
+    let hadCollisionSelection = false;
     let selectedCustomTime = '';
     let enteredPin = '';
     let countdownSecondsSetting = 10;
@@ -895,6 +946,7 @@
     let lastScanState = { uid: "", at: 0 };
     let memoryQueue = [];
     let readerIdleTimer = null;
+    let audioCtx = null;
 
     function loadReaderActivatedFlag() {
       try {
@@ -929,7 +981,7 @@
       if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {});
       }
-      playBeep(950, 90);
+      playBeep(950, 380, 'sine');
       forceFocusReader();
     }
 
@@ -960,6 +1012,7 @@
       clearTimeout(resetTimeout);
       stepScan.style.display = 'none';
       stepPin.style.display = 'none';
+      stepCollision.style.display = 'none';
       stepAction.style.display = 'none';
       stepReason.style.display = 'none';
       stepAdmin.style.display = 'none';
@@ -971,20 +1024,20 @@
       const d = new Date(Date.now() - mins * 60000);
       selectedCustomTime = formatHHMM(d);
       manualTimeInput.value = selectedCustomTime;
-      playBeep(850, 70);
+      playBeep(850, 320, 'sine');
       openActionScreen();
     }
 
     function confirmCustomTime() {
       const val = manualTimeInput.value.trim();
       selectedCustomTime = val || '';
-      playBeep(900, 90);
+      playBeep(900, 380, 'sine');
       openActionScreen();
     }
 
     function clearCustomTime() {
       selectedCustomTime = '';
-      playBeep(600, 70);
+      playBeep(600, 300, 'triangle');
       openActionScreen();
     }
 
@@ -1046,7 +1099,7 @@
           const label = (oskMode !== 'num' && oskShift) ? ch.toUpperCase() : ch;
           keyBtn.innerText = label;
           keyBtn.onclick = () => {
-            playBeep(750, 35);
+            playBeep(750, 140, 'sine');
             customInput.value += label;
             if (oskShift && customInput.value.length === 1) {
               oskShift = false;
@@ -1062,7 +1115,7 @@
           backBtn.className = 'osk-key wide';
           backBtn.innerText = '⌫';
           backBtn.onclick = () => {
-            playBeep(550, 40);
+            playBeep(550, 160, 'triangle');
             customInput.value = customInput.value.slice(0, -1);
           };
           rowEl.appendChild(backBtn);
@@ -1090,13 +1143,13 @@
       spaceBtn.type = 'button';
       spaceBtn.className = 'osk-key space';
       spaceBtn.innerText = 'Medzera';
-      spaceBtn.onclick = () => { playBeep(650, 30); customInput.value += ' '; };
+      spaceBtn.onclick = () => { playBeep(650, 120, 'sine'); customInput.value += ' '; };
 
       const clearBtn = document.createElement('button');
       clearBtn.type = 'button';
       clearBtn.className = 'osk-key clear';
       clearBtn.innerText = 'Vymazať';
-      clearBtn.onclick = () => { playBeep(450, 50); customInput.value = ''; oskShift = true; renderKeyboard(); };
+      clearBtn.onclick = () => { playBeep(450, 220, 'triangle'); customInput.value = ''; oskShift = true; renderKeyboard(); };
 
       const okBtn = document.createElement('button');
       okBtn.type = 'button';
@@ -1246,7 +1299,8 @@
         e.target.tagName !== 'INPUT' &&
         !e.target.closest('.osk') &&
         !e.target.closest('#step-admin') &&
-        !e.target.closest('#step-time')
+        !e.target.closest('#step-time') &&
+        !e.target.closest('#step-collision')
       ) {
         document.documentElement.requestFullscreen().catch(() => {});
       }
@@ -1255,23 +1309,96 @@
 
     setInterval(keepFocus, 1500);
 
-    function playBeep(freq = 800, duration = 120) {
+    function playBeep(freq = 740, duration = 420, type = 'sine') {
       if (!soundEnabled) return;
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = freq;
+        if (!audioCtx) audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+
+        const now = audioCtx.currentTime;
+        const durSec = Math.max(0.08, duration / 1000);
+        const attackEnd = Math.min(now + 0.025, now + durSec * 0.25);
+        const releaseStart = Math.max(attackEnd, now + durSec - 0.06);
+
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.18, attackEnd);
+        gain.gain.setValueAtTime(0.18, releaseStart);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
+
         osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        setTimeout(() => {
-          try { osc.stop(); ctx.close(); } catch (e) {}
-        }, duration);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + durSec + 0.03);
       } catch (e) {}
+    }
+
+    function openCollisionPicker(matches, method, labelText) {
+      clearInterval(timerInterval);
+      clearTimeout(resetTimeout);
+      hadCollisionSelection = true;
+      activeMethod = method;
+      selectedCustomTime = '';
+      adminChipBadge.style.display = 'none';
+
+      collisionTitle.innerText = labelText;
+      collisionListEl.innerHTML = '';
+
+      matches.forEach(member => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-collision-member';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.innerText = `${member.firstName} ${member.lastName}`.trim();
+
+        const metaSpan = document.createElement('span');
+        metaSpan.className = 'collision-meta';
+        metaSpan.innerText = `Čip: ${member.uid} · #${member.code || member.uid.slice(-3)}`;
+
+        btn.append(nameSpan, metaSpan);
+        btn.onclick = () => {
+          clearInterval(timerInterval);
+          activeMember = member;
+          playBeep(740, 420, 'sine');
+          if (alarmInstantMode) {
+            stepCollision.style.display = 'none';
+            stepReason.style.display = 'flex';
+            selectReason('ZÁSAH');
+          } else {
+            openActionScreen();
+          }
+        };
+        collisionListEl.appendChild(btn);
+      });
+
+      stepScan.style.display = 'none';
+      stepPin.style.display = 'none';
+      stepAction.style.display = 'none';
+      stepTime.style.display = 'none';
+      stepReason.style.display = 'none';
+      stepAdmin.style.display = 'none';
+      stepCollision.style.display = 'flex';
+
+      let rem = COLLISION_TIMEOUT_SEC;
+      collisionTimerText.innerText = `Výber sa zruší o ${rem} s`;
+      playBeep(620, 480, 'triangle');
+
+      timerInterval = setInterval(() => {
+        rem--;
+        collisionTimerText.innerText = `Výber sa zruší o ${rem} s`;
+        if (rem <= 0) {
+          resetToScan();
+        }
+      }, 1000);
     }
 
     function processScannedUid(scannedUid) {
@@ -1285,16 +1412,16 @@
       markReaderActivity();
 
       if (isAdminUid(scannedUid)) {
-        playBeep(1050, 140);
+        playBeep(520, 620, 'triangle');
         activeMember = { uid: scannedUid, firstName: "Šimon", lastName: "", role: "admin" };
         adminChipBadge.style.display = 'inline-block';
         openAdminScreen();
         return;
       }
 
-      const member = membersList.find(m => m.uid === scannedUid);
-      if (!member) {
-        playBeep(300, 300);
+      const matches = membersList.filter(m => m.uid === scannedUid);
+      if (matches.length === 0) {
+        playBeep(360, 550, 'sawtooth');
         scanTitle.style.color = "#f44336";
         scanTitle.innerText = "❌ Neregistrovaný čip!";
         scanDesc.innerText = `Kód (${scannedUid}) nie je v databáze.`;
@@ -1309,9 +1436,15 @@
         return;
       }
 
-      playBeep(900, 150);
-      activeMember = member;
+      if (matches.length > 1) {
+        openCollisionPicker(matches, 'Čip', `Čip ${scannedUid} má viac záznamov — vyber seba:`);
+        return;
+      }
+
+      playBeep(740, 420, 'sine');
+      activeMember = matches[0];
       activeMethod = 'Čip';
+      hadCollisionSelection = false;
       selectedCustomTime = '';
       adminChipBadge.style.display = 'none';
 
@@ -1369,12 +1502,14 @@
       clearInterval(timerInterval);
       clearTimeout(resetTimeout);
       isSubmitting = false;
+      hadCollisionSelection = false;
       selectedCustomTime = '';
-      playBeep(700, 80);
+      playBeep(680, 320, 'sine');
       enteredPin = '';
       updatePinDisplay();
       document.getElementById('pin-error').innerText = '';
       stepScan.style.display = 'none';
+      stepCollision.style.display = 'none';
       stepAction.style.display = 'none';
       stepTime.style.display = 'none';
       stepReason.style.display = 'none';
@@ -1384,7 +1519,7 @@
 
     function pressPin(digit) {
       if (enteredPin.length < 3) {
-        playBeep(850, 60);
+        playBeep(820, 180, 'sine');
         enteredPin += digit;
         updatePinDisplay();
         document.getElementById('pin-error').innerText = '';
@@ -1392,7 +1527,7 @@
     }
 
     function clearPin() {
-      playBeep(500, 80);
+      playBeep(500, 260, 'triangle');
       enteredPin = '';
       updatePinDisplay();
       document.getElementById('pin-error').innerText = '';
@@ -1405,21 +1540,27 @@
     function submitPin() {
       if (enteredPin.length !== 3) {
         document.getElementById('pin-error').innerText = 'Zadaj všetky 3 číslice!';
-        playBeep(300, 200);
+        playBeep(360, 480, 'sawtooth');
         return;
       }
-      const member = membersList.find(m => (m.code || m.uid.slice(-3)) === enteredPin);
-      if (!member) {
+      const matches = membersList.filter(m => (m.code || m.uid.slice(-3)) === enteredPin);
+      if (matches.length === 0) {
         document.getElementById('pin-error').innerText = `Trojčíslie ${enteredPin} neexistuje!`;
-        playBeep(300, 250);
+        playBeep(360, 520, 'sawtooth');
         enteredPin = '';
         updatePinDisplay();
         return;
       }
 
-      playBeep(900, 150);
-      activeMember = member;
+      if (matches.length > 1) {
+        openCollisionPicker(matches, 'Trojčíslie', `Trojčíslie ${enteredPin} má viac členov — vyber seba:`);
+        return;
+      }
+
+      playBeep(740, 420, 'sine');
+      activeMember = matches[0];
       activeMethod = 'Trojčíslie';
+      hadCollisionSelection = false;
       selectedCustomTime = '';
       adminChipBadge.style.display = 'none';
 
@@ -1440,6 +1581,7 @@
       isSubmitting = false;
       stepScan.style.display = 'none';
       stepPin.style.display = 'none';
+      stepCollision.style.display = 'none';
       stepTime.style.display = 'none';
       stepReason.style.display = 'none';
       stepAdmin.style.display = 'none';
@@ -1475,12 +1617,12 @@
       const check = validateAttendanceTime("arrival", activeMember ? activeMember.uid : "");
       if (!check.ok) {
         clearInterval(timerInterval);
-        playBeep(300, 260);
+        playBeep(360, 520, 'sawtooth');
         actionStatus.classList.add('status-error');
         actionStatus.innerText = `❌ ${check.msg}`;
         return;
       }
-      playBeep(950, 100);
+      playBeep(760, 380, 'sine');
       startReasonSelection();
     }
 
@@ -1489,7 +1631,7 @@
       const check = validateAttendanceTime("departure", activeMember.uid);
       if (!check.ok) {
         clearInterval(timerInterval);
-        playBeep(300, 260);
+        playBeep(360, 520, 'sawtooth');
         actionStatus.classList.add('status-error');
         actionStatus.innerText = `❌ ${check.msg}`;
         return;
@@ -1497,7 +1639,7 @@
 
       clearInterval(timerInterval);
       isSubmitting = true;
-      playBeep(1200, 200);
+      playBeep(780, 500, 'sine');
 
       const fullName = `${activeMember.firstName} ${activeMember.lastName}`.trim();
       const payload = {
@@ -1510,6 +1652,7 @@
         reason: "",
         customTime: selectedCustomTime || "",
         timeNote: selectedCustomTime ? "Ručne upravený čas" : "",
+        collisionResolved: hadCollisionSelection,
         overnight: Boolean(check.overnight)
       };
 
@@ -1541,6 +1684,7 @@
 
       stepScan.style.display = 'none';
       stepPin.style.display = 'none';
+      stepCollision.style.display = 'none';
       stepAction.style.display = 'none';
       stepTime.style.display = 'none';
       stepAdmin.style.display = 'none';
@@ -1592,7 +1736,7 @@
     function submitCustomReason() {
       const val = customInput.value.trim();
       if (val === '') {
-        playBeep(300, 150);
+        playBeep(360, 420, 'sawtooth');
         timerText.innerText = 'Najprv napíš dôvod!';
         return;
       }
@@ -1604,7 +1748,7 @@
       const check = validateAttendanceTime("arrival", activeMember.uid);
       if (!check.ok) {
         clearInterval(timerInterval);
-        playBeep(300, 260);
+        playBeep(360, 520, 'sawtooth');
         timerText.innerText = `❌ ${check.msg}`;
         return;
       }
@@ -1614,7 +1758,7 @@
       clearInterval(timerInterval);
       clearTimeout(resetTimeout);
       isCustomTyping = false;
-      playBeep(1200, 200);
+      playBeep(780, 500, 'sine');
 
       const effectiveTime = getEffectiveTimeStr();
       try {
@@ -1631,7 +1775,8 @@
         lastName: activeMember.lastName,
         reason: reason,
         customTime: selectedCustomTime || "",
-        timeNote: selectedCustomTime ? "Ručne upravený čas" : ""
+        timeNote: selectedCustomTime ? "Ručne upravený čas" : "",
+        collisionResolved: hadCollisionSelection
       };
 
       try {
@@ -1660,6 +1805,7 @@
       clearTimeout(resetTimeout);
       stepScan.style.display = 'none';
       stepPin.style.display = 'none';
+      stepCollision.style.display = 'none';
       stepAction.style.display = 'none';
       stepTime.style.display = 'none';
       stepReason.style.display = 'none';
@@ -1796,7 +1942,7 @@
         return;
       }
       const member = { uid, code: uid.slice(-3), firstName, lastName };
-      const existing = membersList.find(m => m.uid === uid);
+      const existing = membersList.find(m => m.uid === uid && `${m.firstName} ${m.lastName}` === `${firstName} ${lastName}`);
       if (existing) {
         existing.firstName = firstName;
         existing.lastName = lastName;
@@ -1827,6 +1973,7 @@
       clearTimeout(resetTimeout);
       isCustomTyping = false;
       isSubmitting = false;
+      hadCollisionSelection = false;
       activeMember = null;
       selectedCustomTime = '';
       adminChipBadge.style.display = 'none';
@@ -1835,6 +1982,7 @@
       stepReason.style.display = 'none';
       stepTime.style.display = 'none';
       stepAction.style.display = 'none';
+      stepCollision.style.display = 'none';
       stepPin.style.display = 'none';
       stepScan.style.display = 'flex';
       rfidInput.value = '';
