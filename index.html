@@ -981,7 +981,7 @@
       if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {});
       }
-      playBeep(950, 380, 'sine');
+      playBeep('ok');
       forceFocusReader();
     }
 
@@ -1024,20 +1024,20 @@
       const d = new Date(Date.now() - mins * 60000);
       selectedCustomTime = formatHHMM(d);
       manualTimeInput.value = selectedCustomTime;
-      playBeep(850, 320, 'sine');
+      playBeep('tap');
       openActionScreen();
     }
 
     function confirmCustomTime() {
       const val = manualTimeInput.value.trim();
       selectedCustomTime = val || '';
-      playBeep(900, 380, 'sine');
+      playBeep('ok');
       openActionScreen();
     }
 
     function clearCustomTime() {
       selectedCustomTime = '';
-      playBeep(600, 300, 'triangle');
+      playBeep('tap');
       openActionScreen();
     }
 
@@ -1099,7 +1099,7 @@
           const label = (oskMode !== 'num' && oskShift) ? ch.toUpperCase() : ch;
           keyBtn.innerText = label;
           keyBtn.onclick = () => {
-            playBeep(750, 140, 'sine');
+            playBeep('tap');
             customInput.value += label;
             if (oskShift && customInput.value.length === 1) {
               oskShift = false;
@@ -1115,7 +1115,7 @@
           backBtn.className = 'osk-key wide';
           backBtn.innerText = '⌫';
           backBtn.onclick = () => {
-            playBeep(550, 160, 'triangle');
+            playBeep('tap');
             customInput.value = customInput.value.slice(0, -1);
           };
           rowEl.appendChild(backBtn);
@@ -1143,13 +1143,13 @@
       spaceBtn.type = 'button';
       spaceBtn.className = 'osk-key space';
       spaceBtn.innerText = 'Medzera';
-      spaceBtn.onclick = () => { playBeep(650, 120, 'sine'); customInput.value += ' '; };
+      spaceBtn.onclick = () => { playBeep('tap'); customInput.value += ' '; };
 
       const clearBtn = document.createElement('button');
       clearBtn.type = 'button';
       clearBtn.className = 'osk-key clear';
       clearBtn.innerText = 'Vymazať';
-      clearBtn.onclick = () => { playBeep(450, 220, 'triangle'); customInput.value = ''; oskShift = true; renderKeyboard(); };
+      clearBtn.onclick = () => { playBeep('tap'); customInput.value = ''; oskShift = true; renderKeyboard(); };
 
       const okBtn = document.createElement('button');
       okBtn.type = 'button';
@@ -1309,7 +1309,7 @@
 
     setInterval(keepFocus, 1500);
 
-    function playBeep(freq = 740, duration = 420, type = 'sine') {
+    function playTone(freq = 880, durationMs = 450, type = 'sine', volume = 0.14) {
       if (!soundEnabled) return;
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -1320,25 +1320,53 @@
         }
 
         const now = audioCtx.currentTime;
-        const durSec = Math.max(0.08, duration / 1000);
-        const attackEnd = Math.min(now + 0.025, now + durSec * 0.25);
-        const releaseStart = Math.max(attackEnd, now + durSec - 0.06);
+        const durSec = Math.max(0.12, durationMs / 1000);
 
         const osc = audioCtx.createOscillator();
+        const filter = audioCtx.createBiquadFilter();
         const gain = audioCtx.createGain();
+
         osc.type = type;
         osc.frequency.setValueAtTime(freq, now);
 
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(2200, now);
+
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.18, attackEnd);
-        gain.gain.setValueAtTime(0.18, releaseStart);
+        gain.gain.linearRampToValueAtTime(volume, now + 0.02);
+        gain.gain.setValueAtTime(volume, Math.max(now + 0.03, now + durSec - 0.08));
         gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
 
-        osc.connect(gain);
+        osc.connect(filter);
+        filter.connect(gain);
         gain.connect(audioCtx.destination);
+
         osc.start(now);
         osc.stop(now + durSec + 0.03);
       } catch (e) {}
+    }
+
+    function playBeep(kindOrFreq = 'ok', durationMs = 450) {
+      if (typeof kindOrFreq === 'number') {
+        playTone(kindOrFreq, durationMs, 'sine', 0.13);
+        return;
+      }
+      switch (kindOrFreq) {
+        case 'admin':
+          playTone(784, 240, 'sine', 0.14);
+          setTimeout(() => playTone(1046, 360, 'sine', 0.14), 280);
+          break;
+        case 'error':
+          playTone(330, 520, 'triangle', 0.14);
+          break;
+        case 'tap':
+          playTone(880, 120, 'sine', 0.08);
+          break;
+        case 'ok':
+        default:
+          playTone(920, 460, 'sine', 0.14);
+          break;
+      }
     }
 
     function openCollisionPicker(matches, method, labelText) {
@@ -1368,7 +1396,7 @@
         btn.onclick = () => {
           clearInterval(timerInterval);
           activeMember = member;
-          playBeep(740, 420, 'sine');
+          playBeep('ok');
           if (alarmInstantMode) {
             stepCollision.style.display = 'none';
             stepReason.style.display = 'flex';
@@ -1390,7 +1418,7 @@
 
       let rem = COLLISION_TIMEOUT_SEC;
       collisionTimerText.innerText = `Výber sa zruší o ${rem} s`;
-      playBeep(620, 480, 'triangle');
+      playBeep('admin');
 
       timerInterval = setInterval(() => {
         rem--;
@@ -1412,7 +1440,7 @@
       markReaderActivity();
 
       if (isAdminUid(scannedUid)) {
-        playBeep(520, 620, 'triangle');
+        playBeep('admin');
         activeMember = { uid: scannedUid, firstName: "Šimon", lastName: "", role: "admin" };
         adminChipBadge.style.display = 'inline-block';
         openAdminScreen();
@@ -1421,7 +1449,7 @@
 
       const matches = membersList.filter(m => m.uid === scannedUid);
       if (matches.length === 0) {
-        playBeep(360, 550, 'sawtooth');
+        playBeep('error');
         scanTitle.style.color = "#f44336";
         scanTitle.innerText = "❌ Neregistrovaný čip!";
         scanDesc.innerText = `Kód (${scannedUid}) nie je v databáze.`;
@@ -1441,7 +1469,7 @@
         return;
       }
 
-      playBeep(740, 420, 'sine');
+      playBeep('ok');
       activeMember = matches[0];
       activeMethod = 'Čip';
       hadCollisionSelection = false;
@@ -1504,7 +1532,7 @@
       isSubmitting = false;
       hadCollisionSelection = false;
       selectedCustomTime = '';
-      playBeep(680, 320, 'sine');
+      playBeep('tap');
       enteredPin = '';
       updatePinDisplay();
       document.getElementById('pin-error').innerText = '';
@@ -1519,7 +1547,7 @@
 
     function pressPin(digit) {
       if (enteredPin.length < 3) {
-        playBeep(820, 180, 'sine');
+        playBeep('tap');
         enteredPin += digit;
         updatePinDisplay();
         document.getElementById('pin-error').innerText = '';
@@ -1527,7 +1555,7 @@
     }
 
     function clearPin() {
-      playBeep(500, 260, 'triangle');
+      playBeep('tap');
       enteredPin = '';
       updatePinDisplay();
       document.getElementById('pin-error').innerText = '';
@@ -1540,13 +1568,13 @@
     function submitPin() {
       if (enteredPin.length !== 3) {
         document.getElementById('pin-error').innerText = 'Zadaj všetky 3 číslice!';
-        playBeep(360, 480, 'sawtooth');
+        playBeep('error');
         return;
       }
       const matches = membersList.filter(m => (m.code || m.uid.slice(-3)) === enteredPin);
       if (matches.length === 0) {
         document.getElementById('pin-error').innerText = `Trojčíslie ${enteredPin} neexistuje!`;
-        playBeep(360, 520, 'sawtooth');
+        playBeep('error');
         enteredPin = '';
         updatePinDisplay();
         return;
@@ -1557,7 +1585,7 @@
         return;
       }
 
-      playBeep(740, 420, 'sine');
+      playBeep('ok');
       activeMember = matches[0];
       activeMethod = 'Trojčíslie';
       hadCollisionSelection = false;
@@ -1617,12 +1645,12 @@
       const check = validateAttendanceTime("arrival", activeMember ? activeMember.uid : "");
       if (!check.ok) {
         clearInterval(timerInterval);
-        playBeep(360, 520, 'sawtooth');
+        playBeep('error');
         actionStatus.classList.add('status-error');
         actionStatus.innerText = `❌ ${check.msg}`;
         return;
       }
-      playBeep(760, 380, 'sine');
+      playBeep('tap');
       startReasonSelection();
     }
 
@@ -1631,7 +1659,7 @@
       const check = validateAttendanceTime("departure", activeMember.uid);
       if (!check.ok) {
         clearInterval(timerInterval);
-        playBeep(360, 520, 'sawtooth');
+        playBeep('error');
         actionStatus.classList.add('status-error');
         actionStatus.innerText = `❌ ${check.msg}`;
         return;
@@ -1639,7 +1667,7 @@
 
       clearInterval(timerInterval);
       isSubmitting = true;
-      playBeep(780, 500, 'sine');
+      playBeep('ok');
 
       const fullName = `${activeMember.firstName} ${activeMember.lastName}`.trim();
       const payload = {
@@ -1736,7 +1764,7 @@
     function submitCustomReason() {
       const val = customInput.value.trim();
       if (val === '') {
-        playBeep(360, 420, 'sawtooth');
+        playBeep('error');
         timerText.innerText = 'Najprv napíš dôvod!';
         return;
       }
@@ -1748,7 +1776,7 @@
       const check = validateAttendanceTime("arrival", activeMember.uid);
       if (!check.ok) {
         clearInterval(timerInterval);
-        playBeep(360, 520, 'sawtooth');
+        playBeep('error');
         timerText.innerText = `❌ ${check.msg}`;
         return;
       }
@@ -1758,7 +1786,7 @@
       clearInterval(timerInterval);
       clearTimeout(resetTimeout);
       isCustomTyping = false;
-      playBeep(780, 500, 'sine');
+      playBeep('ok');
 
       const effectiveTime = getEffectiveTimeStr();
       try {
