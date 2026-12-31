@@ -550,7 +550,7 @@
     <!-- 1. KROK: Čakanie na čip -->
     <div id="step-scan">
       <h1 id="scan-title">PRILOŽ ČIP</h1>
-      <p id="scan-desc">Terminál je pripravený na načítanie...</p>
+      <p id="scan-desc">Pre spustenie ťukni na Aktivovať čítačku čipov.</p>
       <div class="scan-actions">
         <button id="btn-activate-reader" class="btn-activate" onclick="activateReaderOnce()">⚡ Aktivovať čítačku čipov</button>
         <button class="btn-forgot" onclick="openPinScreen()">🔢 Zabudol som čip (Zadať trojčíslie)</button>
@@ -686,7 +686,6 @@
     // Správcovské čipy (nezapisujú dochádzku, otvoria správu)
     const ADMIN_UIDS = ["0161559160"];
     const MEMBERS_KEY = "dhz_members_v1";
-    const READER_ACTIVATED_KEY = "dhz_reader_activated_v1";
     const SYNC_META_KEY = "dhz_last_sync_v1";
     const BT_DEVICE_KEY = "dhz_bt_reader_v1";
     const DEBOUNCE_MS = 5000;
@@ -942,26 +941,21 @@
     let autoDispatchEnabled = true;
     let alarmInstantMode = false;
     let soundEnabled = true;
-    let readerActivatedOnce = loadReaderActivatedFlag();
+
+    // Pri každom otvorení aplikácie je tlačidlo aktivácie zobrazené (neukladá sa do localStorage)
+    let readerActivatedOnce = false;
+
     let lastScanState = { uid: "", at: 0 };
     let memoryQueue = [];
     let readerIdleTimer = null;
     let audioCtx = null;
 
     function loadReaderActivatedFlag() {
-      try {
-        return localStorage.getItem(READER_ACTIVATED_KEY) === "1" || sessionStorage.getItem(READER_ACTIVATED_KEY) === "1";
-      } catch (e) {
-        return false;
-      }
+      return readerActivatedOnce;
     }
 
     function saveReaderActivatedFlag() {
       readerActivatedOnce = true;
-      try {
-        localStorage.setItem(READER_ACTIVATED_KEY, "1");
-        sessionStorage.setItem(READER_ACTIVATED_KEY, "1");
-      } catch (e) {}
     }
 
     function applyReaderActivationUI() {
@@ -971,7 +965,7 @@
         scanDesc.innerText = 'Terminál je pripravený na načítanie...';
       } else {
         btnActivateReader.style.display = 'inline-block';
-        scanDesc.innerText = 'Pre prvé spustenie ťukni na Aktivovať čítačku čipov.';
+        scanDesc.innerText = 'Pre spustenie ťukni na Aktivovať čítačku čipov.';
       }
     }
 
